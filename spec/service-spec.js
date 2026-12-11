@@ -66,6 +66,83 @@ describe("file-operations package service", () => {
     }
   });
 
+  it("settles a partial rename in the workspace before publishing the failed step", async () => {
+    const { workspace, packages } = globalThis.lumine;
+    main = (await packages.activatePackage("file-operations")).mainModule;
+    const source = path.join(directory, "source.txt");
+    const target = path.join(directory, "target.txt");
+    fs.writeFileSync(source, "original on disk");
+
+    let service;
+    const delivery = packages.serviceHub.consume(
+      "file-operations.executor",
+      "^1.0.0",
+      (provided) => {
+        service = provided;
+      },
+    );
+    const editors = new Set();
+    let plan, observer;
+    try {
+      const editor = await workspace.open(source);
+      editors.add(editor);
+      await editor.getBuffer().getFileWatchStartPromise();
+      editor.setText("unsaved edit");
+      const prepared = await service.prepare([
+        { kind: "rename", oldPath: source, newPath: target },
+      ]);
+      expect(prepared.status).toBe("ready", prepared.reason);
+      plan = prepared.plan;
+      const rename = fs.promises.rename.bind(fs.promises);
+      const lstat = fs.promises.lstat.bind(fs.promises);
+      let published = false;
+      let targetReads = 0;
+      spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+        await rename(from, to);
+        if (from === source && to === target) {
+          // A separate writer takes the vacated path, so rollback cannot move
+          // the original back there after the later bookkeeping error.
+          fs.writeFileSync(source, "independent file", { flag: "wx" });
+          published = true;
+        }
+      });
+      spyOn(fs.promises, "lstat").and.callFake(async (pathname, ...options) => {
+        if (published && pathname === target && ++targetReads === 2) {
+          throw new Error("rename bookkeeping failed");
+        }
+        return lstat(pathname, ...options);
+      });
+      const settled = jasmine.createSpy("observed settled move");
+      observer = service.onDidExecuteStep(({ result }) => {
+        settled(result.status, result.effects, editor.getPath());
+      });
+
+      const result = await plan.executeNext();
+
+      const effects = [{ kind: "rename", oldPath: source, newPath: target, isDirectory: false }];
+      expect(result.status).toBe("failed");
+      expect(result.reason).toBe("rename bookkeeping failed");
+      expect(result.partial).toBe(true);
+      expect(result.effects).toEqual(effects);
+      expect(settled).toHaveBeenCalledOnceWith("failed", effects, target);
+      expect(editor.getText()).toBe("unsaved edit");
+      expect(fs.readFileSync(target, "utf8")).toBe("original on disk");
+      const targetEditor = await workspace.open(target, { searchAllPanes: true });
+      editors.add(targetEditor);
+      expect(targetEditor).toBe(editor);
+      const newSourceEditor = await workspace.open(source, { searchAllPanes: true });
+      editors.add(newSourceEditor);
+      expect(newSourceEditor).not.toBe(editor);
+      expect(newSourceEditor.getText()).toBe("independent file");
+    } finally {
+      observer?.dispose();
+      plan?.dispose();
+      delivery.dispose();
+      for (const editor of editors) editor.destroy();
+      await packages.deactivatePackage("file-operations");
+    }
+  });
+
   it("does not import for already cancelled operations", async () => {
     main.activate();
     const imported = spyOn(main.executor, "importExecutor").and.callThrough();
