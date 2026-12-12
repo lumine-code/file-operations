@@ -182,6 +182,28 @@ describe("file-operations.executor", () => {
     expect(result.every(Object.isFrozen)).toBe(true);
   });
 
+  it("reads each normalized path once per inspection, including misses", async () => {
+    const file = write("file.txt");
+    const missing = at("missing.txt");
+    const equivalent = root + path.sep + "." + path.sep + "file.txt";
+    const lstat = spyOn(fs.promises, "lstat").and.callThrough();
+
+    expect(await executor.inspect([file, missing, equivalent, missing])).toEqual([
+      { path: file, status: "file" },
+      { path: missing, status: "missing" },
+      { path: file, status: "file" },
+      { path: missing, status: "missing" },
+    ]);
+    // Repository discovery may inspect unrelated .git paths on the same fs.
+    const inspected = lstat.calls
+      .allArgs()
+      .filter(([target]) => target.startsWith(root + path.sep));
+    expect(inspected).toEqual([[file], [missing]]);
+
+    write("missing.txt");
+    expect(await executor.inspect([missing])).toEqual([{ path: missing, status: "file" }]);
+  });
+
   it("validates an inspection batch before reading and preserves non-missing errors", async () => {
     const file = write("file.txt", "file");
     const lstat = spyOn(fs.promises, "lstat").and.callThrough();
