@@ -473,6 +473,52 @@ describe("file-operations.executor", () => {
     expect(fs.readFileSync(target, "utf8")).toBe("");
   });
 
+  for (const kind of ["create", "rename", "delete"]) {
+    it(`preserves an in-place write racing the private rename for ${kind}`, async () => {
+      const target = write("target.txt", "before");
+      const source = write("source.txt", "source");
+      const plan = await prepare([
+        kind === "rename"
+          ? { kind, oldPath: source, newPath: target, options: { overwrite: true } }
+          : kind === "create"
+            ? { kind, path: target, options: { overwrite: true } }
+            : { kind, path: target },
+      ]);
+      const rename = fs.promises.rename.bind(fs.promises);
+      spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+        if (from === target) fs.writeFileSync(target, "new unscheduled contents");
+        return rename(from, to);
+      });
+
+      const result = await plan.executeNext();
+
+      expect(result.status).toBe("failed");
+      expect(result.effects).toEqual([]);
+      expect(fs.readFileSync(target, "utf8")).toBe("new unscheduled contents");
+      expect(fs.readFileSync(source, "utf8")).toBe("source");
+      expect(fs.readdirSync(root).sort()).toEqual(["source.txt", "target.txt"]);
+    });
+  }
+
+  it("keeps a backup modified during publication and reports its recovery path", async () => {
+    const target = write("target.txt", "original");
+    const plan = await prepare([{ kind: "create", path: target, options: { overwrite: true } }]);
+    const link = fs.promises.link.bind(fs.promises);
+    spyOn(fs.promises, "link").and.callFake(async (from, to) => {
+      if (to === target) {
+        const backup = fs.readdirSync(root).find((name) => name.includes(".lumine-backup-"));
+        fs.writeFileSync(at(backup), "late update");
+      }
+      return link(from, to);
+    });
+
+    const result = await plan.executeNext();
+    expect(result.status).toBe("applied");
+    expect(result.cleanupPaths).toHaveSize(1);
+    expect(fs.readFileSync(result.cleanupPaths[0], "utf8")).toBe("late update");
+    expect(fs.readFileSync(target, "utf8")).toBe("");
+  });
+
   it("restores a file when overwriting create cannot publish", async () => {
     const target = write("target.txt", "original");
     const plan = await prepare([{ kind: "create", path: target, options: { overwrite: true } }]);
@@ -490,6 +536,32 @@ describe("file-operations.executor", () => {
     expect(result.effects).toEqual([]);
     expect(fs.readFileSync(target, "utf8")).toBe("original");
     expect(fs.readdirSync(root)).toEqual(["target.txt"]);
+  });
+
+  it("keeps the original backup if another writer reclaims the name during recovery", async () => {
+    const target = write("target.txt", "original");
+    const plan = await prepare([{ kind: "create", path: target, options: { overwrite: true } }]);
+    let recovering = false;
+    spyOn(fs.promises, "link").and.callFake(async () => {
+      recovering = true;
+      throw new Error("publication refused");
+    });
+    const stat = fs.promises.lstat.bind(fs.promises);
+    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+      if (recovering && filePath.includes(".lumine-backup-")) {
+        recovering = false;
+        fs.writeFileSync(target, "new owner", { flag: "wx" });
+      }
+      return stat(filePath);
+    });
+
+    const result = await plan.executeNext();
+
+    expect(result.status).toBe("failed");
+    expect(result.effects).toEqual([]);
+    expect(fs.readFileSync(target, "utf8")).toBe("new owner");
+    expect(result.cleanupPaths).toHaveSize(1);
+    expect(fs.readFileSync(result.cleanupPaths[0], "utf8")).toBe("original");
   });
 
   it("cleans and covers a destination reservation when its first lstat fails", async () => {
@@ -727,6 +799,36 @@ describe("file-operations.executor", () => {
     expect(didEvent.eventTrace.internalRoots[0].recursive).toBe(false);
     expect(didEvent.eventTrace.coveredRoots).toEqual([{ path: target, recursive: false }]);
   });
+
+  for (const crossDevice of [false, true]) {
+    it(`keeps an edited child in an overwritten ${crossDevice ? "EXDEV" : "local"} directory backup`, async () => {
+      const source = write("source.txt", "source");
+      const target = at("target");
+      write(path.join("target", "nested", "child.txt"), "before");
+      const plan = await prepare([
+        { kind: "rename", oldPath: source, newPath: target, options: { overwrite: true } },
+      ]);
+      const rename = fs.promises.rename.bind(fs.promises);
+      spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+        if (to === target && (from === source || from.includes(".lumine-copy-"))) {
+          if (crossDevice && from === source)
+            throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+          const backup = fs.readdirSync(root).find((name) => name.includes(".lumine-backup-"));
+          fs.writeFileSync(at(backup, "nested", "child.txt"), "edited");
+        }
+        return rename(from, to);
+      });
+
+      const result = await plan.executeNext();
+
+      expect(result.status).toBe("applied");
+      expect(fs.readFileSync(target, "utf8")).toBe("source");
+      expect(result.cleanupPaths).toHaveSize(1);
+      expect(
+        fs.readFileSync(path.join(result.cleanupPaths[0], "nested", "child.txt"), "utf8"),
+      ).toBe("edited");
+    });
+  }
 
   it("renames across devices through a verified staged copy", async () => {
     const source = write("source.txt", "source contents");
@@ -1007,6 +1109,32 @@ describe("file-operations.executor", () => {
     expect(didEvent.eventTrace.coveredRoots).toContain({ path: target, recursive: false });
   });
 
+  it("does not delete an entry that claimed the EXDEV copy path first", async () => {
+    const source = write("source.txt", "source");
+    const target = at("target.txt");
+    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
+    const rename = fs.promises.rename.bind(fs.promises);
+    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+      if (from === source && to === target)
+        throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+      return rename(from, to);
+    });
+    const copy = fs.promises.cp.bind(fs.promises);
+    spyOn(fs.promises, "cp").and.callFake(async (from, to, options) => {
+      fs.writeFileSync(to, "other writer", { flag: "wx" });
+      return copy(from, to, options);
+    });
+
+    const result = await plan.executeNext();
+
+    expect(result.status).toBe("failed");
+    expect(result.effects).toEqual([]);
+    expect(fs.readFileSync(source, "utf8")).toBe("source");
+    expect(fs.existsSync(target)).toBeFalse();
+    expect(result.cleanupPaths).toHaveSize(1);
+    expect(fs.readFileSync(result.cleanupPaths[0], "utf8")).toBe("other writer");
+  });
+
   it("restores an EXDEV source when copying fails", async () => {
     const source = write("source.txt", "source contents");
     const target = at("target.txt");
@@ -1232,6 +1360,24 @@ describe("file-operations.executor", () => {
 
     expect((await plan.executeNext()).status).toBe("applied");
     expect(fs.existsSync(directory)).toBe(false);
+  });
+
+  it("restores a directory if a child changed while it was moved for recursive deletion", async () => {
+    const directory = at("full");
+    const child = write(path.join("full", "nested", "file.txt"), "before");
+    const plan = await prepare([{ kind: "delete", path: directory, options: { recursive: true } }]);
+    const rename = fs.promises.rename.bind(fs.promises);
+    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+      await rename(from, to);
+      if (from === directory) fs.writeFileSync(path.join(to, "nested", "file.txt"), "edited");
+    });
+
+    const result = await plan.executeNext();
+
+    expect(result.status).toBe("failed");
+    expect(result.effects).toEqual([]);
+    expect(fs.readFileSync(child, "utf8")).toBe("edited");
+    expect(fs.readdirSync(root)).toEqual(["full"]);
   });
 
   it("reports exact remaining child effects after a partial recursive delete", async () => {
