@@ -77,6 +77,13 @@ jobs:
         working-directory: lumine
         timeout-minutes: 20
         run: |
+          # Keep the watched files off the runner account's shared 8.3 TEMP
+          # path and leave native builds on their original temp directory.
+          if [ "$RUNNER_OS" = Windows ]; then
+            export TEMP="$RUNNER_TEMP/file-operations"
+            export TMP="$TEMP" TMPDIR="$TEMP"
+            mkdir -p "$TEMP"
+          fi
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run --auto-servernum node script/test-renderer.js ../file-operations/test/integration
           else

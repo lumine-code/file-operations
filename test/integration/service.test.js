@@ -9,7 +9,11 @@ describe("file-operations package service", () => {
   let directory;
   beforeEach(() => {
     main = require("../../lib/main");
-    directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lumine-lazy-operations-"));
+    // Match the document registry's spelling even when Windows supplies an
+    // 8.3 alias for TEMP. The executor and the injected failure compare paths.
+    directory = fs.mkdtempSync(
+      path.join(fs.realpathSync.native(os.tmpdir()), "lumine-lazy-operations-"),
+    );
   });
   afterEach(() => {
     main.deactivate();
@@ -73,7 +77,7 @@ describe("file-operations package service", () => {
     main = (await packages.activatePackage("file-operations")).mainModule;
     const source = path.join(directory, "source.txt");
     const target = path.join(directory, "target.txt");
-    fs.writeFileSync(source, "original on disk");
+    fs.writeFileSync(source, "original on disk", { flush: true });
 
     let service;
     const delivery = packages.serviceHub.consume(
@@ -89,6 +93,7 @@ describe("file-operations package service", () => {
       const editor = await workspace.open(source);
       editors.add(editor);
       await editor.getBuffer().getFileWatchStartPromise();
+      assert.equal(editor.getPath(), source);
       editor.setText("unsaved edit");
       const prepared = await service.prepare([
         { kind: "rename", oldPath: source, newPath: target },
@@ -123,6 +128,8 @@ describe("file-operations package service", () => {
 
       const effects = [{ kind: "rename", oldPath: source, newPath: target, isDirectory: false }];
       assert.equal(result.status, "failed");
+      assert.equal(published, true, result.reason);
+      assert.ok(targetReads >= 2, result.reason);
       assert.equal(result.reason, "rename bookkeeping failed");
       assert.equal(result.partial, true);
       assert.deepEqual(result.effects, effects);
