@@ -78,10 +78,6 @@ describe("file-operations package service", () => {
     const source = path.join(directory, "source.txt");
     const target = path.join(directory, "target.txt");
     fs.writeFileSync(source, "original on disk", { flush: true });
-    // Close the fixture writer and establish the file timestamp before any
-    // editor observation. Windows can finalize last-write times on close.
-    const timestamp = new Date("2020-01-01T00:00:00Z");
-    fs.utimesSync(source, timestamp, timestamp);
 
     let service;
     const delivery = packages.serviceHub.consume(
@@ -98,10 +94,20 @@ describe("file-operations package service", () => {
       editors.add(editor);
       await editor.getBuffer().getFileWatchStartPromise();
       assert.equal(editor.getPath(), source);
-      editor.setText("unsaved edit");
+      // Start the move after the initial edit and watcher events have settled.
+      // A late ctime-only update on Windows must not race the plan snapshot.
+      const { promise: edited, resolve } = Promise.withResolvers();
+      const subscription = editor.onDidStopChanging(resolve);
+      try {
+        editor.setText("unsaved edit");
+        await edited;
+      } finally {
+        subscription.dispose();
+      }
+      assert.equal(editor.getText(), "unsaved edit");
+      assert.equal(fs.readFileSync(source, "utf8"), "original on disk");
       const rename = fs.promises.rename.bind(fs.promises);
       const lstat = fs.promises.lstat.bind(fs.promises);
-      const observed = [];
       let published = false;
       let targetReads = 0;
       t.mock.method(fs.promises, "rename", async (from, to) => {
@@ -117,12 +123,7 @@ describe("file-operations package service", () => {
         if (published && pathname === target && ++targetReads === 2) {
           throw new Error("rename bookkeeping failed");
         }
-        const stat = await lstat(pathname, ...options);
-        if (!published && pathname === source) {
-          const { dev, ino, mode, size, birthtimeMs, ctimeMs, mtimeMs } = stat;
-          observed.push({ dev, ino, mode, size, birthtimeMs, ctimeMs, mtimeMs });
-        }
-        return stat;
+        return lstat(pathname, ...options);
       });
       const prepared = await service.prepare([
         { kind: "rename", oldPath: source, newPath: target },
@@ -138,11 +139,7 @@ describe("file-operations package service", () => {
 
       const effects = [{ kind: "rename", oldPath: source, newPath: target, isDirectory: false }];
       assert.equal(result.status, "failed");
-      assert.equal(
-        published,
-        true,
-        result.reason + " Source observations: " + JSON.stringify(observed),
-      );
+      assert.equal(published, true, result.reason);
       assert.ok(targetReads >= 2, result.reason);
       assert.equal(result.reason, "rename bookkeeping failed");
       assert.equal(result.partial, true);
