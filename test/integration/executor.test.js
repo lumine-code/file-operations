@@ -544,10 +544,7 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
     assert.equal(result.status, "applied");
-    assert.equal(
-      ((item) => item.size ?? item.length ?? Object.keys(item).length)(result.cleanupPaths),
-      1,
-    );
+    assert.equal(result.cleanupPaths.length, 1);
     assert.equal(fs.readFileSync(result.cleanupPaths[0], "utf8"), "late update");
     assert.equal(fs.readFileSync(target, "utf8"), "");
   });
@@ -593,10 +590,7 @@ describe("file-operations.executor", () => {
     assert.equal(result.status, "failed");
     assert.deepEqual(result.effects, []);
     assert.equal(fs.readFileSync(target, "utf8"), "new owner");
-    assert.equal(
-      ((item) => item.size ?? item.length ?? Object.keys(item).length)(result.cleanupPaths),
-      1,
-    );
+    assert.equal(result.cleanupPaths.length, 1);
     assert.equal(fs.readFileSync(result.cleanupPaths[0], "utf8"), "original");
   });
 
@@ -853,10 +847,7 @@ describe("file-operations.executor", () => {
 
       assert.equal(result.status, "applied");
       assert.equal(fs.readFileSync(target, "utf8"), "source");
-      assert.equal(
-        ((item) => item.size ?? item.length ?? Object.keys(item).length)(result.cleanupPaths),
-        1,
-      );
+      assert.equal(result.cleanupPaths.length, 1);
       assert.equal(
         fs.readFileSync(path.join(result.cleanupPaths[0], "nested", "child.txt"), "utf8"),
         "edited",
@@ -1109,10 +1100,7 @@ describe("file-operations.executor", () => {
     assert.deepEqual(result.effects, []);
     assert.equal(fs.readFileSync(source, "utf8"), "source");
     assert.equal(fs.existsSync(target), false);
-    assert.equal(
-      ((item) => item.size ?? item.length ?? Object.keys(item).length)(result.cleanupPaths),
-      1,
-    );
+    assert.equal(result.cleanupPaths.length, 1);
     assert.equal(fs.readFileSync(result.cleanupPaths[0], "utf8"), "other writer");
   });
 
