@@ -21,13 +21,13 @@
   "files": [
     "docs",
     "lib",
-    "spec"
+    "test"
   ],
   "engines": {
     "lumine": "^1.0.0"
   },
   "scripts": {
-    "test": "lumine --test spec",
+    "test": "lumine --test test/integration",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

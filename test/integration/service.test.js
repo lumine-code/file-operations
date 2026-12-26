@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 let main;
 const fs = require("node:fs");
 const os = require("node:os");
@@ -6,7 +8,7 @@ const path = require("node:path");
 describe("file-operations package service", () => {
   let directory;
   beforeEach(() => {
-    main = require("../lib/main");
+    main = require("../../lib/main");
     directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lumine-lazy-operations-"));
   });
   afterEach(() => {
@@ -18,30 +20,30 @@ describe("file-operations package service", () => {
     main.activate();
     const service = main.provideFileOperationsExecutor();
 
-    expect(Object.isFrozen(service)).toBe(true);
-    expect(Object.keys(service)).toEqual([
+    assert.equal(Object.isFrozen(service), true);
+    assert.deepEqual(Object.keys(service), [
       "prepare",
       "inspect",
       "onWillExecuteStep",
       "onDidExecuteStep",
     ]);
-    expect((await service.prepare([])).status).toBe("ready");
-    expect(await service.inspect([])).toEqual([]);
+    assert.equal((await service.prepare([])).status, "ready");
+    assert.deepEqual(await service.inspect([]), []);
   });
 
-  it("publishes its service without loading the executor and shares concurrent first operations", async () => {
+  it("publishes its service without loading the executor and shares concurrent first operations", async (t) => {
     main.activate();
     const owner = main.executor;
-    const imported = spyOn(owner, "importExecutor").and.callThrough();
+    const imported = t.mock.method(owner, "importExecutor");
     const service = main.provideFileOperationsExecutor();
-    expect(owner.executor).toBe(null);
-    expect(imported).not.toHaveBeenCalled();
+    assert.equal(owner.executor, null);
+    assert.equal(imported.mock.callCount(), 0);
     const [prepared, inspected] = await Promise.all([service.prepare([]), service.inspect([])]);
-    expect(prepared.status).toBe("ready");
+    assert.equal(prepared.status, "ready");
     prepared.plan.dispose();
-    expect(inspected).toEqual([]);
-    expect(imported).toHaveBeenCalledTimes(1);
-    expect(owner.executor.constructor).toBe(require("../lib/executor"));
+    assert.deepEqual(inspected, []);
+    assert.equal(imported.mock.callCount(), 1);
+    assert.equal(owner.executor.constructor, require("../../lib/executor"));
   });
 
   it("registers lifecycle listeners synchronously before import and respects early disposal", async () => {
@@ -59,14 +61,14 @@ describe("file-operations package service", () => {
     disposed.dispose();
     const prepared = await preparing;
     try {
-      expect((await prepared.plan.executeNext()).status).toBe("applied");
-      expect(calls).toEqual(["will", "did"]);
+      assert.equal((await prepared.plan.executeNext()).status, "applied");
+      assert.deepEqual(calls, ["will", "did"]);
     } finally {
       prepared.plan.dispose();
     }
   });
 
-  it("settles a partial rename in the workspace before publishing the failed step", async () => {
+  it("settles a partial rename in the workspace before publishing the failed step", async (t) => {
     const { workspace, packages } = globalThis.lumine;
     main = (await packages.activatePackage("file-operations")).mainModule;
     const source = path.join(directory, "source.txt");
@@ -91,13 +93,13 @@ describe("file-operations package service", () => {
       const prepared = await service.prepare([
         { kind: "rename", oldPath: source, newPath: target },
       ]);
-      expect(prepared.status).toBe("ready", prepared.reason);
+      assert.equal(prepared.status, "ready", prepared.reason);
       plan = prepared.plan;
       const rename = fs.promises.rename.bind(fs.promises);
       const lstat = fs.promises.lstat.bind(fs.promises);
       let published = false;
       let targetReads = 0;
-      spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+      t.mock.method(fs.promises, "rename", async (from, to) => {
         await rename(from, to);
         if (from === source && to === target) {
           // A separate writer takes the vacated path, so rollback cannot move
@@ -106,13 +108,13 @@ describe("file-operations package service", () => {
           published = true;
         }
       });
-      spyOn(fs.promises, "lstat").and.callFake(async (pathname, ...options) => {
+      t.mock.method(fs.promises, "lstat", async (pathname, ...options) => {
         if (published && pathname === target && ++targetReads === 2) {
           throw new Error("rename bookkeeping failed");
         }
         return lstat(pathname, ...options);
       });
-      const settled = jasmine.createSpy("observed settled move");
+      const settled = t.mock.fn();
       observer = service.onDidExecuteStep(({ result }) => {
         settled(result.status, result.effects, editor.getPath());
       });
@@ -120,20 +122,23 @@ describe("file-operations package service", () => {
       const result = await plan.executeNext();
 
       const effects = [{ kind: "rename", oldPath: source, newPath: target, isDirectory: false }];
-      expect(result.status).toBe("failed");
-      expect(result.reason).toBe("rename bookkeeping failed");
-      expect(result.partial).toBe(true);
-      expect(result.effects).toEqual(effects);
-      expect(settled).toHaveBeenCalledOnceWith("failed", effects, target);
-      expect(editor.getText()).toBe("unsaved edit");
-      expect(fs.readFileSync(target, "utf8")).toBe("original on disk");
+      assert.equal(result.status, "failed");
+      assert.equal(result.reason, "rename bookkeeping failed");
+      assert.equal(result.partial, true);
+      assert.deepEqual(result.effects, effects);
+      assert.deepEqual(
+        settled.mock.calls.map((call) => call.arguments),
+        [["failed", effects, target]],
+      );
+      assert.equal(editor.getText(), "unsaved edit");
+      assert.equal(fs.readFileSync(target, "utf8"), "original on disk");
       const targetEditor = await workspace.open(target, { searchAllPanes: true });
       editors.add(targetEditor);
-      expect(targetEditor).toBe(editor);
+      assert.equal(targetEditor, editor);
       const newSourceEditor = await workspace.open(source, { searchAllPanes: true });
       editors.add(newSourceEditor);
-      expect(newSourceEditor).not.toBe(editor);
-      expect(newSourceEditor.getText()).toBe("independent file");
+      assert.notEqual(newSourceEditor, editor);
+      assert.equal(newSourceEditor.getText(), "independent file");
     } finally {
       observer?.dispose();
       plan?.dispose();
@@ -143,84 +148,106 @@ describe("file-operations package service", () => {
     }
   });
 
-  it("does not import for already cancelled operations", async () => {
+  it("does not import for already cancelled operations", async (t) => {
     main.activate();
-    const imported = spyOn(main.executor, "importExecutor").and.callThrough();
+    const imported = t.mock.method(main.executor, "importExecutor");
     const service = main.provideFileOperationsExecutor();
     const controller = new AbortController();
     controller.abort();
-    expect(await service.prepare([], { signal: controller.signal })).toEqual({
+    assert.deepEqual(await service.prepare([], { signal: controller.signal }), {
       status: "failed",
       failedOperation: 0,
       reason: "The file operation was aborted.",
     });
     try {
       await service.inspect([], { signal: controller.signal });
-      fail("Expected cancellation");
+      assert.fail("Expected cancellation");
     } catch (error) {
-      expect(error.name).toBe("AbortError");
-      expect(error.code).toBe("ABORT_ERR");
+      assert.equal(error.name, "AbortError");
+      assert.equal(error.code, "ABORT_ERR");
     }
-    expect(imported).not.toHaveBeenCalled();
+    assert.equal(imported.mock.callCount(), 0);
   });
 
-  it("does not inspect disk after cancellation during import and leaves other callers usable", async () => {
+  it("does not inspect disk after cancellation during import and leaves other callers usable", async (t) => {
     main.activate();
     const service = main.provideFileOperationsExecutor();
     const owner = main.executor;
     const namespace = await owner.importExecutor();
-    const inspected = spyOn(namespace.default.prototype, "inspect").and.callThrough();
+    const inspected = t.mock.method(namespace.default.prototype, "inspect");
     let release;
-    spyOn(owner, "importExecutor").and.returnValue(new Promise((resolve) => (release = resolve)));
+    t.mock.method(
+      owner,
+      "importExecutor",
+      ((value) => () => {
+        return value;
+      })(new Promise((resolve) => (release = resolve))),
+    );
     const controller = new AbortController();
     const pending = service.inspect([path.join(directory, "missing")], {
       signal: controller.signal,
     });
     controller.abort();
     release(namespace);
-    await expectAsync(pending).toBeRejectedWithError(/aborted/);
-    expect(inspected).not.toHaveBeenCalled();
-    expect(await service.inspect([])).toEqual([]);
-    expect(inspected).toHaveBeenCalledTimes(1);
+    await assert.rejects(
+      pending,
+      (error) => error instanceof Error && /aborted/.test(error.message),
+    );
+    assert.equal(inspected.mock.callCount(), 0);
+    assert.deepEqual(await service.inspect([]), []);
+    assert.equal(inspected.mock.callCount(), 1);
   });
 
-  it("retires a pending import without creating an executor or redirecting old services after reactivation", async () => {
+  it("retires a pending import without creating an executor or redirecting old services after reactivation", async (t) => {
     main.activate();
     const owner = main.executor;
     const oldService = main.provideFileOperationsExecutor();
     const namespace = await owner.importExecutor();
     let release;
-    spyOn(owner, "importExecutor").and.returnValue(new Promise((resolve) => (release = resolve)));
+    t.mock.method(
+      owner,
+      "importExecutor",
+      ((value) => () => {
+        return value;
+      })(new Promise((resolve) => (release = resolve))),
+    );
     const pending = oldService.prepare([]);
     main.deactivate();
     main.activate();
     const freshService = main.provideFileOperationsExecutor();
     release(namespace);
-    expect((await pending).status).toBe("failed");
-    expect(owner.executor).toBe(null);
-    await expectAsync(oldService.inspect([])).toBeRejectedWithError(/deactivated/);
-    expect(await freshService.inspect([])).toEqual([]);
+    assert.equal((await pending).status, "failed");
+    assert.equal(owner.executor, null);
+    await assert.rejects(
+      oldService.inspect([]),
+      (error) => error instanceof Error && /deactivated/.test(error.message),
+    );
+    assert.deepEqual(await freshService.inspect([]), []);
   });
 
-  it("shares a failed import and retries the next operation", async () => {
+  it("shares a failed import and retries the next operation", async (t) => {
     main.activate();
     const owner = main.executor;
     const nativeImport = owner.importExecutor.bind(owner);
-    const imported = spyOn(owner, "importExecutor").and.returnValue(
-      Promise.reject(new Error("temporary load failure")),
+    const imported = t.mock.method(
+      owner,
+      "importExecutor",
+      ((value) => () => {
+        return value;
+      })(Promise.reject(new Error("temporary load failure"))),
     );
     const service = main.provideFileOperationsExecutor();
     const [prepared, inspected] = await Promise.allSettled([
       service.prepare([]),
       service.inspect([]),
     ]);
-    expect(prepared.value.status).toBe("failed");
-    expect(prepared.value.reason).toBe("temporary load failure");
-    expect(inspected.status).toBe("rejected");
-    expect(imported).toHaveBeenCalledTimes(1);
-    imported.and.callFake(nativeImport);
-    expect(await service.inspect([])).toEqual([]);
-    expect(imported).toHaveBeenCalledTimes(2);
+    assert.equal(prepared.value.status, "failed");
+    assert.equal(prepared.value.reason, "temporary load failure");
+    assert.equal(inspected.status, "rejected");
+    assert.equal(imported.mock.callCount(), 1);
+    imported.mock.mockImplementation(nativeImport);
+    assert.deepEqual(await service.inspect([]), []);
+    assert.equal(imported.mock.callCount(), 2);
   });
 
   it("uses the new executor generation after package unload and retires old services", async () => {
@@ -234,11 +261,14 @@ describe("file-operations package service", () => {
     main = (await lumine.packages.activatePackage("file-operations")).mainModule;
     try {
       const service = main.provideFileOperationsExecutor();
-      expect(await service.inspect([])).toEqual([]);
-      expect(main).not.toBe(previousMain);
-      expect(main.executor.executor.constructor).not.toBe(previousConstructor);
-      expect(main.executor.executor.constructor).toBe(require("../lib/executor"));
-      await expectAsync(previousService.inspect([])).toBeRejectedWithError(/deactivated/);
+      assert.deepEqual(await service.inspect([]), []);
+      assert.notEqual(main, previousMain);
+      assert.notEqual(main.executor.executor.constructor, previousConstructor);
+      assert.equal(main.executor.executor.constructor, require("../../lib/executor"));
+      await assert.rejects(
+        previousService.inspect([]),
+        (error) => error instanceof Error && /deactivated/.test(error.message),
+      );
     } finally {
       await lumine.packages.deactivatePackage("file-operations");
     }

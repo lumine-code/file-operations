@@ -31,12 +31,7 @@ module.exports = [
     },
   },
   {
-    files: ["spec/**", "**/*-spec.js"],
-    languageOptions: {
-      globals: {
-        ...globals.jasmine,
-      },
-    },
+    files: ["test/**"],
     rules: {
       "n/no-unpublished-require": "off",
       "n/no-extraneous-require": "off",

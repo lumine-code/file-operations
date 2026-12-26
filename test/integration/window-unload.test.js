@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -6,7 +8,7 @@ describe("file operation window unload", () => {
   let main, service, directory, plans;
 
   beforeEach(() => {
-    main = require("../lib/main");
+    main = require("../../lib/main");
     main.activate();
     service = main.provideFileOperationsExecutor();
     directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lumine-operation-close-"));
@@ -23,31 +25,31 @@ describe("file operation window unload", () => {
     const result = await service.prepare([
       { kind: "create", path: path.join(directory, name), options: { overwrite } },
     ]);
-    expect(result.status).toBe("ready", result.reason);
+    assert.equal(result.status, "ready", result.reason);
     plans.push(result.plan);
     return result.plan;
   }
 
-  it("does not import or wait for plans and lets a blocked step retry after cancellation", async () => {
-    const imported = spyOn(main.executor, "importExecutor").and.callThrough();
+  it("does not import or wait for plans and lets a blocked step retry after cancellation", async (t) => {
+    const imported = t.mock.method(main.executor, "importExecutor");
     const close = new AbortController();
     await main.prepareToUnloadWindow(close.signal);
-    expect(imported).not.toHaveBeenCalled();
+    assert.equal(imported.mock.callCount(), 0);
     const plan = await prepare("late");
-    const will = jasmine.createSpy("will");
-    const did = jasmine.createSpy("did");
+    const will = t.mock.fn();
+    const did = t.mock.fn();
     service.onWillExecuteStep(will);
     service.onDidExecuteStep(did);
     const blocked = await plan.executeNext();
-    expect(blocked.status).toBe("failed");
-    expect(blocked.effects).toEqual([]);
-    expect(fs.readdirSync(directory)).toEqual([]);
-    expect(will).not.toHaveBeenCalled();
-    expect(did).not.toHaveBeenCalled();
+    assert.equal(blocked.status, "failed");
+    assert.deepEqual(blocked.effects, []);
+    assert.deepEqual(fs.readdirSync(directory), []);
+    assert.equal(will.mock.callCount(), 0);
+    assert.equal(did.mock.callCount(), 0);
     close.abort();
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect(will).toHaveBeenCalledTimes(1);
-    expect(did).toHaveBeenCalledTimes(1);
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal(will.mock.callCount(), 1);
+    assert.equal(did.mock.callCount(), 1);
   });
 
   it("retires prepared plans permanently when the service is replaced", async () => {
@@ -58,16 +60,16 @@ describe("file operation window unload", () => {
     main.activate();
     close.abort();
     const result = await plan.executeNext();
-    expect(result.status).toBe("failed");
-    expect(result.reason).toMatch(/deactivated/);
-    expect(result.effects).toEqual([]);
-    expect(fs.readdirSync(directory)).toEqual([]);
+    assert.equal(result.status, "failed");
+    assert.match(result.reason, /deactivated/);
+    assert.deepEqual(result.effects, []);
+    assert.deepEqual(fs.readdirSync(directory), []);
     service = main.provideFileOperationsExecutor();
-    expect((await (await prepare("fresh")).executeNext()).status).toBe("applied");
+    assert.equal((await (await prepare("fresh")).executeNext()).status, "applied");
   });
 
   for (const fail of [false, true]) {
-    it(`drains an overwrite through ${fail ? "rollback" : "commit"} and its completion listeners`, async () => {
+    it(`drains an overwrite through ${fail ? "rollback" : "commit"} and its completion listeners`, async (t) => {
       const file = path.join(directory, "target");
       fs.writeFileSync(file, "original");
       const plan = await prepare("target", true);
@@ -77,7 +79,7 @@ describe("file operation window unload", () => {
       const reported = Promise.withResolvers();
       const finish = Promise.withResolvers();
       const link = fs.promises.link.bind(fs.promises);
-      spyOn(fs.promises, "link").and.callFake(async (from, to) => {
+      t.mock.method(fs.promises, "link", async (from, to) => {
         if (to === file) {
           backedUp.resolve();
           await publish.promise;
@@ -95,20 +97,20 @@ describe("file operation window unload", () => {
       try {
         await backedUp.promise;
         const closing = main.prepareToUnloadWindow(close.signal).then(() => (drained = true));
-        expect(fs.existsSync(file)).toBeFalse();
+        assert.equal(fs.existsSync(file), false);
         await new Promise((resolve) => setImmediate(resolve));
-        expect(drained).toBeFalse();
+        assert.equal(drained, false);
         publish.resolve();
         await reported.promise;
-        expect(fs.readFileSync(file, "utf8")).toBe(fail ? "original" : "");
-        expect(fs.readdirSync(directory)).toEqual(["target"]);
-        expect(drained).toBeFalse();
+        assert.equal(fs.readFileSync(file, "utf8"), fail ? "original" : "");
+        assert.deepEqual(fs.readdirSync(directory), ["target"]);
+        assert.equal(drained, false);
         finish.resolve();
         await closing;
-        expect((await operation).status).toBe(fail ? "failed" : "applied");
-        expect((await other.executeNext()).status).toBe("failed");
+        assert.equal((await operation).status, fail ? "failed" : "applied");
+        assert.equal((await other.executeNext()).status, "failed");
         close.abort();
-        expect((await other.executeNext()).status).toBe("applied");
+        assert.equal((await other.executeNext()).status, "applied");
       } finally {
         close.abort();
         publish.resolve();
@@ -138,11 +140,11 @@ describe("file operation window unload", () => {
     const pending = first.executeNext();
     try {
       await started.promise;
-      expect(drained).toBeFalse();
-      expect((await second.executeNext()).status).toBe("failed");
+      assert.equal(drained, false);
+      assert.equal((await second.executeNext()).status, "failed");
       close.abort();
       await closing;
-      expect((await second.executeNext()).status).toBe("applied");
+      assert.equal((await second.executeNext()).status, "applied");
     } finally {
       close.abort();
       finish.resolve();

@@ -1,3 +1,6 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -17,12 +20,12 @@ describe("file-operations.executor", () => {
   };
   const prepare = async (operations, options) => {
     const result = await executor.prepare(operations, options);
-    expect(result.status).toBe("ready", result.reason);
+    assert.equal(result.status, "ready", result.reason);
     return result.plan;
   };
 
   beforeEach(() => {
-    FileOperationsExecutor = require("../lib/executor");
+    FileOperationsExecutor = require("../../lib/executor");
     root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lumine-file-operations-"));
     executor = new FileOperationsExecutor();
   });
@@ -40,11 +43,11 @@ describe("file-operations.executor", () => {
     });
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: at("target.txt") }]);
     const result = await plan.executeNext();
-    expect(result.status).toBe("failed");
-    expect(result.reason).toBe("destination is open");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(source, "utf8")).toBe("keep");
-    expect(fs.existsSync(at("target.txt"))).toBe(false);
+    assert.equal(result.status, "failed");
+    assert.equal(result.reason, "destination is open");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(source, "utf8"), "keep");
+    assert.equal(fs.existsSync(at("target.txt")), false);
   });
 
   it("waits for document move readiness before changing disk", async () => {
@@ -67,11 +70,11 @@ describe("file-operations.executor", () => {
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const execution = plan.executeNext();
     await started;
-    expect(fs.readFileSync(source, "utf8")).toBe("keep");
-    expect(fs.existsSync(target)).toBe(false);
+    assert.equal(fs.readFileSync(source, "utf8"), "keep");
+    assert.equal(fs.existsSync(target), false);
     release();
-    expect((await execution).status).toBe("applied");
-    expect(fs.readFileSync(target, "utf8")).toBe("keep");
+    assert.equal((await execution).status, "applied");
+    assert.equal(fs.readFileSync(target, "utf8"), "keep");
   });
 
   it("settles the document move before announcing confirmed filesystem effects", async () => {
@@ -80,8 +83,8 @@ describe("file-operations.executor", () => {
     let confirmed;
     executor = new FileOperationsExecutor({
       beginFileMove(renames) {
-        expect(fs.existsSync(source)).toBe(true);
-        expect(renames).toEqual([{ oldPath: source, newPath: target, isDirectory: false }]);
+        assert.equal(fs.existsSync(source), true);
+        assert.deepEqual(renames, [{ oldPath: source, newPath: target, isDirectory: false }]);
         return {
           async complete(effects) {
             confirmed = effects;
@@ -89,10 +92,10 @@ describe("file-operations.executor", () => {
         };
       },
     });
-    executor.onDidExecuteStep(({ result }) => expect(confirmed).toEqual(result.effects));
+    executor.onDidExecuteStep(({ result }) => assert.deepEqual(confirmed, result.effects));
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect(confirmed).toEqual([
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.deepEqual(confirmed, [
       { kind: "rename", oldPath: source, newPath: target, isDirectory: false },
     ]);
   });
@@ -100,13 +103,13 @@ describe("file-operations.executor", () => {
   it("exposes an opaque frozen plan and idempotent disposal", async () => {
     const plan = await prepare([]);
 
-    expect(Object.isFrozen(plan)).toBe(true);
-    expect(Object.keys(plan)).toEqual([]);
-    expect(await plan.executeNext()).toEqual({ status: "done", effects: [] });
+    assert.equal(Object.isFrozen(plan), true);
+    assert.deepEqual(Object.keys(plan), []);
+    assert.deepEqual(await plan.executeNext(), { status: "done", effects: [] });
 
     plan.dispose();
     plan.dispose();
-    expect(await plan.executeNext()).toEqual({
+    assert.deepEqual(await plan.executeNext(), {
       status: "failed",
       reason: "The file operation plan was disposed.",
       effects: [],
@@ -122,12 +125,12 @@ describe("file-operations.executor", () => {
 
     const description = plan.describe();
 
-    expect(description).toEqual([{ status: "apply" }, { status: "skip" }]);
-    expect(Object.isFrozen(description)).toBe(true);
-    expect(description.every(Object.isFrozen)).toBe(true);
-    expect(() => description.push({ status: "apply" })).toThrow();
+    assert.deepEqual(description, [{ status: "apply" }, { status: "skip" }]);
+    assert.equal(Object.isFrozen(description), true);
+    assert.equal(description.every(Object.isFrozen), true);
+    assert.throws(() => description.push({ status: "apply" }));
     description[0].status = "skip";
-    expect(plan.describe()).toEqual([{ status: "apply" }, { status: "skip" }]);
+    assert.deepEqual(plan.describe(), [{ status: "apply" }, { status: "skip" }]);
   });
 
   it("returns structured preflight failures with the operation index", async () => {
@@ -137,25 +140,26 @@ describe("file-operations.executor", () => {
       { kind: "create", path: "relative.txt" },
     ]);
 
-    expect(result).toEqual({
+    assert.deepEqual(result, {
       status: "failed",
       failedOperation: 1,
       reason: "path must be an absolute path.",
     });
-    expect(fs.existsSync(first)).toBe(false);
+    assert.equal(fs.existsSync(first), false);
   });
 
   it("rejects malformed inputs without throwing", async () => {
-    expect(await executor.prepare(null)).toEqual({
+    assert.deepEqual(await executor.prepare(null), {
       status: "failed",
       failedOperation: 0,
       reason: "File operations must be an array.",
     });
-    expect((await executor.prepare([{ kind: "copy", path: at("x") }])).status).toBe("failed");
-    expect(
+    assert.equal((await executor.prepare([{ kind: "copy", path: at("x") }])).status, "failed");
+    assert.equal(
       (await executor.prepare([{ kind: "create", path: at("x"), options: { overwrite: 1 } }]))
         .status,
-    ).toBe("failed");
+      "failed",
+    );
   });
 
   it("inspects files, directories, missing paths and symbolic links in order", async () => {
@@ -170,7 +174,7 @@ describe("file-operations.executor", () => {
 
     const result = await executor.inspect([file, directory, link, dangling, missing, file]);
 
-    expect(result).toEqual([
+    assert.deepEqual(result, [
       { path: file, status: "file" },
       { path: directory, status: "directory" },
       { path: link, status: "file" },
@@ -178,52 +182,58 @@ describe("file-operations.executor", () => {
       { path: missing, status: "missing" },
       { path: file, status: "file" },
     ]);
-    expect(Object.isFrozen(result)).toBe(true);
-    expect(result.every(Object.isFrozen)).toBe(true);
+    assert.equal(Object.isFrozen(result), true);
+    assert.equal(result.every(Object.isFrozen), true);
   });
 
-  it("reads each normalized path once per inspection, including misses", async () => {
+  it("reads each normalized path once per inspection, including misses", async (t) => {
     const file = write("file.txt");
     const missing = at("missing.txt");
     const equivalent = root + path.sep + "." + path.sep + "file.txt";
-    const lstat = spyOn(fs.promises, "lstat").and.callThrough();
+    const lstat = t.mock.method(fs.promises, "lstat");
 
-    expect(await executor.inspect([file, missing, equivalent, missing])).toEqual([
+    assert.deepEqual(await executor.inspect([file, missing, equivalent, missing]), [
       { path: file, status: "file" },
       { path: missing, status: "missing" },
       { path: file, status: "file" },
       { path: missing, status: "missing" },
     ]);
     // Repository discovery may inspect unrelated .git paths on the same fs.
-    const inspected = lstat.calls
-      .allArgs()
+    const inspected = lstat.mock.calls
+      .map((call) => call.arguments)
       .filter(([target]) => target.startsWith(root + path.sep));
-    expect(inspected).toEqual([[file], [missing]]);
+    assert.deepEqual(inspected, [[file], [missing]]);
 
     write("missing.txt");
-    expect(await executor.inspect([missing])).toEqual([{ path: missing, status: "file" }]);
+    assert.deepEqual(await executor.inspect([missing]), [{ path: missing, status: "file" }]);
   });
 
-  it("validates an inspection batch before reading and preserves non-missing errors", async () => {
+  it("validates an inspection batch before reading and preserves non-missing errors", async (t) => {
     const file = write("file.txt", "file");
-    const lstat = spyOn(fs.promises, "lstat").and.callThrough();
+    const lstat = t.mock.method(fs.promises, "lstat");
 
-    await expectAsync(executor.inspect([file, "relative.txt"])).toBeRejectedWithError(
-      /absolute path/,
+    await assert.rejects(
+      executor.inspect([file, "relative.txt"]),
+      (error) => error instanceof Error && /absolute path/.test(error.message),
     );
-    expect(lstat).not.toHaveBeenCalled();
+    assert.equal(lstat.mock.callCount(), 0);
 
     const failure = new Error("inspection refused");
     failure.code = "EACCES";
-    lstat.and.rejectWith(failure);
-    await expectAsync(executor.inspect([file])).toBeRejectedWith(failure);
-    await expectAsync(executor.inspect(null)).toBeRejectedWithError(/must be an array/);
+    lstat.mock.mockImplementation(async () => {
+      throw failure;
+    });
+    await assert.rejects(executor.inspect([file]), (caught) => isDeepStrictEqual(caught, failure));
+    await assert.rejects(
+      executor.inspect(null),
+      (error) => error instanceof Error && /must be an array/.test(error.message),
+    );
   });
 
-  it("rejects an aborted inspection without reading", async () => {
+  it("rejects an aborted inspection without reading", async (t) => {
     const controller = new AbortController();
     controller.abort();
-    const lstat = spyOn(fs.promises, "lstat").and.callThrough();
+    const lstat = t.mock.method(fs.promises, "lstat");
 
     let failure;
     try {
@@ -232,21 +242,21 @@ describe("file-operations.executor", () => {
       failure = error;
     }
 
-    expect(failure.name).toBe("AbortError");
-    expect(failure.code).toBe("ABORT_ERR");
-    expect(lstat).not.toHaveBeenCalled();
+    assert.equal(failure.name, "AbortError");
+    assert.equal(failure.code, "ABORT_ERR");
+    assert.equal(lstat.mock.callCount(), 0);
   });
 
-  it("emits frozen lifecycle events before I/O and awaits did listeners", async () => {
+  it("emits frozen lifecycle events before I/O and awaits did listeners", async (t) => {
     const target = at("target.txt");
     const plan = await prepare([{ kind: "create", path: target }]);
-    const lstat = spyOn(fs.promises, "lstat").and.callThrough();
+    const lstat = t.mock.method(fs.promises, "lstat");
     const timeline = [];
     let willEvent;
     let didEvent;
     executor.onWillExecuteStep((event) => {
       willEvent = event;
-      timeline.push(`will:${lstat.calls.count()}`);
+      timeline.push(`will:${lstat.mock.callCount()}`);
     });
     executor.onDidExecuteStep(async (event) => {
       didEvent = event;
@@ -258,28 +268,28 @@ describe("file-operations.executor", () => {
     const result = await plan.executeNext();
     timeline.push("returned");
 
-    expect(result.status).toBe("applied");
-    expect(timeline).toEqual(["will:0", "did:start", "did:end", "returned"]);
-    expect(Object.isFrozen(willEvent)).toBe(true);
-    expect(Object.isFrozen(willEvent.operation)).toBe(true);
-    expect(Object.isFrozen(didEvent)).toBe(true);
-    expect(Object.isFrozen(didEvent.result)).toBe(true);
-    expect(Object.isFrozen(didEvent.result.effects)).toBe(true);
-    expect(Object.isFrozen(didEvent.eventTrace)).toBe(true);
-    expect(Object.isFrozen(didEvent.eventTrace.internalRoots)).toBe(true);
-    expect(Object.isFrozen(didEvent.eventTrace.coveredRoots)).toBe(true);
-    expect(didEvent.operationIndex).toBe(0);
-    expect(didEvent.id).toBe(willEvent.id);
-    expect(didEvent.eventTrace.internalRoots.length).toBe(1);
-    expect(didEvent.eventTrace.internalRoots[0].path).toContain(".lumine-create-");
-    expect(didEvent.eventTrace.internalRoots[0].recursive).toBe(false);
-    expect(didEvent.eventTrace.coveredRoots).toEqual([{ path: target, recursive: false }]);
+    assert.equal(result.status, "applied");
+    assert.deepEqual(timeline, ["will:0", "did:start", "did:end", "returned"]);
+    assert.equal(Object.isFrozen(willEvent), true);
+    assert.equal(Object.isFrozen(willEvent.operation), true);
+    assert.equal(Object.isFrozen(didEvent), true);
+    assert.equal(Object.isFrozen(didEvent.result), true);
+    assert.equal(Object.isFrozen(didEvent.result.effects), true);
+    assert.equal(Object.isFrozen(didEvent.eventTrace), true);
+    assert.equal(Object.isFrozen(didEvent.eventTrace.internalRoots), true);
+    assert.equal(Object.isFrozen(didEvent.eventTrace.coveredRoots), true);
+    assert.ok(didEvent.operationIndex === 0);
+    assert.equal(didEvent.id, willEvent.id);
+    assert.equal(didEvent.eventTrace.internalRoots.length, 1);
+    assert.ok(didEvent.eventTrace.internalRoots[0].path.includes(".lumine-create-"));
+    assert.equal(didEvent.eventTrace.internalRoots[0].recursive, false);
+    assert.deepEqual(didEvent.eventTrace.coveredRoots, [{ path: target, recursive: false }]);
   });
 
-  it("isolates lifecycle listener failures and supports idempotent disposal", async () => {
+  it("isolates lifecycle listener failures and supports idempotent disposal", async (t) => {
     const target = at("target.txt");
     const plan = await prepare([{ kind: "create", path: target }]);
-    spyOn(console, "error");
+    t.mock.method(console, "error", () => {});
     const calls = [];
     executor.onWillExecuteStep(() => {
       calls.push("will-failed");
@@ -297,9 +307,9 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("applied");
-    expect(calls).toEqual(["will-failed", "will-ok", "did-failed", "did-ok"]);
-    expect(console.error).toHaveBeenCalledTimes(2);
+    assert.equal(result.status, "applied");
+    assert.deepEqual(calls, ["will-failed", "will-ok", "did-failed", "did-ok"]);
+    assert.equal(console.error.mock.callCount(), 2);
   });
 
   it("creates an empty file and its missing parent directories", async () => {
@@ -308,13 +318,13 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("applied");
-    expect(result.effects).toEqual([
+    assert.equal(result.status, "applied");
+    assert.deepEqual(result.effects, [
       { kind: "create", path: at("nested"), isDirectory: true },
       { kind: "create", path: at("nested", "deeper"), isDirectory: true },
       { kind: "create", path: target, isDirectory: false },
     ]);
-    expect(fs.readFileSync(target, "utf8")).toBe("");
+    assert.equal(fs.readFileSync(target, "utf8"), "");
   });
 
   it("simulates create, rename and delete before executing any step", async () => {
@@ -326,21 +336,21 @@ describe("file-operations.executor", () => {
       { kind: "delete", path: renamed },
     ]);
 
-    expect(fs.existsSync(created)).toBe(false);
-    expect((await plan.executeNext()).effects.at(-1)).toEqual({
+    assert.equal(fs.existsSync(created), false);
+    assert.deepEqual((await plan.executeNext()).effects.at(-1), {
       kind: "create",
       path: created,
       isDirectory: false,
     });
-    expect(await plan.executeNext()).toEqual({
+    assert.deepEqual(await plan.executeNext(), {
       status: "applied",
       effects: [{ kind: "rename", oldPath: created, newPath: renamed, isDirectory: false }],
     });
-    expect(await plan.executeNext()).toEqual({
+    assert.deepEqual(await plan.executeNext(), {
       status: "applied",
       effects: [{ kind: "delete", path: renamed, isDirectory: false }],
     });
-    expect(await plan.executeNext()).toEqual({ status: "done", effects: [] });
+    assert.deepEqual(await plan.executeNext(), { status: "done", effects: [] });
   });
 
   it("supports rename chains through a directory subtree", async () => {
@@ -354,10 +364,10 @@ describe("file-operations.executor", () => {
       { kind: "delete", path: destination },
     ]);
 
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect(fs.existsSync(destination)).toBe(false);
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal(fs.existsSync(destination), false);
   });
 
   it("supports delete followed by create at the same path", async () => {
@@ -367,9 +377,9 @@ describe("file-operations.executor", () => {
       { kind: "create", path: target },
     ]);
 
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect(fs.readFileSync(target, "utf8")).toBe("");
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal(fs.readFileSync(target, "utf8"), "");
   });
 
   it("supports an ordered swap through a temporary path", async () => {
@@ -382,11 +392,11 @@ describe("file-operations.executor", () => {
       { kind: "rename", oldPath: temporary, newPath: second },
     ]);
 
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect(fs.readFileSync(first, "utf8")).toBe("second");
-    expect(fs.readFileSync(second, "utf8")).toBe("first");
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal(fs.readFileSync(first, "utf8"), "second");
+    assert.equal(fs.readFileSync(second, "utf8"), "first");
   });
 
   it("preflights the complete sequence before the first mutation", async () => {
@@ -397,9 +407,9 @@ describe("file-operations.executor", () => {
       { kind: "delete", path: missing },
     ]);
 
-    expect(result.status).toBe("failed");
-    expect(result.failedOperation).toBe(1);
-    expect(fs.existsSync(first)).toBe(false);
+    assert.equal(result.status, "failed");
+    assert.equal(result.failedOperation, 1);
+    assert.equal(fs.existsSync(first), false);
   });
 
   it("revalidates every baseline read before the first mutation", async () => {
@@ -413,10 +423,10 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.reason).toContain("changed after");
-    expect(result.effects).toEqual([]);
-    expect(fs.existsSync(first)).toBe(false);
+    assert.equal(result.status, "failed");
+    assert.ok(result.reason.includes("changed after"));
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.existsSync(first), false);
   });
 
   it("rejects a source replaced between prepare and execute", async () => {
@@ -428,10 +438,10 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(source, "utf8")).toBe("replacement");
-    expect(fs.existsSync(target)).toBe(false);
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(source, "utf8"), "replacement");
+    assert.equal(fs.existsSync(target), false);
   });
 
   it("treats ignored conflicts as explicit skipped steps", async () => {
@@ -449,12 +459,12 @@ describe("file-operations.executor", () => {
       { kind: "delete", path: at("absent.txt"), options: { ignoreIfNotExists: true } },
     ]);
 
-    expect(await plan.executeNext()).toEqual({ status: "skipped", effects: [] });
-    expect(await plan.executeNext()).toEqual({ status: "skipped", effects: [] });
-    expect(await plan.executeNext()).toEqual({ status: "skipped", effects: [] });
-    expect(fs.readFileSync(createTarget, "utf8")).toBe("keep");
-    expect(fs.readFileSync(renameSource, "utf8")).toBe("source");
-    expect(fs.readFileSync(renameTarget, "utf8")).toBe("target");
+    assert.deepEqual(await plan.executeNext(), { status: "skipped", effects: [] });
+    assert.deepEqual(await plan.executeNext(), { status: "skipped", effects: [] });
+    assert.deepEqual(await plan.executeNext(), { status: "skipped", effects: [] });
+    assert.equal(fs.readFileSync(createTarget, "utf8"), "keep");
+    assert.equal(fs.readFileSync(renameSource, "utf8"), "source");
+    assert.equal(fs.readFileSync(renameTarget, "utf8"), "target");
   });
 
   it("lets overwrite take precedence over ignoreIfExists", async () => {
@@ -469,12 +479,12 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("applied");
-    expect(fs.readFileSync(target, "utf8")).toBe("");
+    assert.equal(result.status, "applied");
+    assert.equal(fs.readFileSync(target, "utf8"), "");
   });
 
   for (const kind of ["create", "rename", "delete"]) {
-    it(`preserves an in-place write racing the private rename for ${kind}`, async () => {
+    it(`preserves an in-place write racing the private rename for ${kind}`, async (t) => {
       const target = write("target.txt", "before");
       const source = write("source.txt", "source");
       const plan = await prepare([
@@ -485,26 +495,26 @@ describe("file-operations.executor", () => {
             : { kind, path: target },
       ]);
       const rename = fs.promises.rename.bind(fs.promises);
-      spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+      t.mock.method(fs.promises, "rename", async (from, to) => {
         if (from === target) fs.writeFileSync(target, "new unscheduled contents");
         return rename(from, to);
       });
 
       const result = await plan.executeNext();
 
-      expect(result.status).toBe("failed");
-      expect(result.effects).toEqual([]);
-      expect(fs.readFileSync(target, "utf8")).toBe("new unscheduled contents");
-      expect(fs.readFileSync(source, "utf8")).toBe("source");
-      expect(fs.readdirSync(root).sort()).toEqual(["source.txt", "target.txt"]);
+      assert.equal(result.status, "failed");
+      assert.deepEqual(result.effects, []);
+      assert.equal(fs.readFileSync(target, "utf8"), "new unscheduled contents");
+      assert.equal(fs.readFileSync(source, "utf8"), "source");
+      assert.deepEqual(fs.readdirSync(root).sort(), ["source.txt", "target.txt"]);
     });
   }
 
-  it("keeps a backup modified during publication and reports its recovery path", async () => {
+  it("keeps a backup modified during publication and reports its recovery path", async (t) => {
     const target = write("target.txt", "original");
     const plan = await prepare([{ kind: "create", path: target, options: { overwrite: true } }]);
     const link = fs.promises.link.bind(fs.promises);
-    spyOn(fs.promises, "link").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "link", async (from, to) => {
       if (to === target) {
         const backup = fs.readdirSync(root).find((name) => name.includes(".lumine-backup-"));
         fs.writeFileSync(at(backup), "late update");
@@ -513,16 +523,19 @@ describe("file-operations.executor", () => {
     });
 
     const result = await plan.executeNext();
-    expect(result.status).toBe("applied");
-    expect(result.cleanupPaths).toHaveSize(1);
-    expect(fs.readFileSync(result.cleanupPaths[0], "utf8")).toBe("late update");
-    expect(fs.readFileSync(target, "utf8")).toBe("");
+    assert.equal(result.status, "applied");
+    assert.equal(
+      ((item) => item.size ?? item.length ?? Object.keys(item).length)(result.cleanupPaths),
+      1,
+    );
+    assert.equal(fs.readFileSync(result.cleanupPaths[0], "utf8"), "late update");
+    assert.equal(fs.readFileSync(target, "utf8"), "");
   });
 
-  it("restores a file when overwriting create cannot publish", async () => {
+  it("restores a file when overwriting create cannot publish", async (t) => {
     const target = write("target.txt", "original");
     const plan = await prepare([{ kind: "create", path: target, options: { overwrite: true } }]);
-    spyOn(fs.promises, "link").and.callFake(async (_from, to) => {
+    t.mock.method(fs.promises, "link", async (_from, to) => {
       if (to === target) {
         const error = new Error("publication refused");
         error.code = "EACCES";
@@ -532,22 +545,22 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(target, "utf8")).toBe("original");
-    expect(fs.readdirSync(root)).toEqual(["target.txt"]);
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(target, "utf8"), "original");
+    assert.deepEqual(fs.readdirSync(root), ["target.txt"]);
   });
 
-  it("keeps the original backup if another writer reclaims the name during recovery", async () => {
+  it("keeps the original backup if another writer reclaims the name during recovery", async (t) => {
     const target = write("target.txt", "original");
     const plan = await prepare([{ kind: "create", path: target, options: { overwrite: true } }]);
     let recovering = false;
-    spyOn(fs.promises, "link").and.callFake(async () => {
+    t.mock.method(fs.promises, "link", async () => {
       recovering = true;
       throw new Error("publication refused");
     });
     const stat = fs.promises.lstat.bind(fs.promises);
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (recovering && filePath.includes(".lumine-backup-")) {
         recovering = false;
         fs.writeFileSync(target, "new owner", { flag: "wx" });
@@ -557,14 +570,17 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(target, "utf8")).toBe("new owner");
-    expect(result.cleanupPaths).toHaveSize(1);
-    expect(fs.readFileSync(result.cleanupPaths[0], "utf8")).toBe("original");
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(target, "utf8"), "new owner");
+    assert.equal(
+      ((item) => item.size ?? item.length ?? Object.keys(item).length)(result.cleanupPaths),
+      1,
+    );
+    assert.equal(fs.readFileSync(result.cleanupPaths[0], "utf8"), "original");
   });
 
-  it("cleans and covers a destination reservation when its first lstat fails", async () => {
+  it("cleans and covers a destination reservation when its first lstat fails", async (t) => {
     const source = write("source.txt", "source");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
@@ -572,7 +588,7 @@ describe("file-operations.executor", () => {
     executor.onDidExecuteStep((event) => (didEvent = event));
     const originalLstat = fs.promises.lstat.bind(fs.promises);
     let failed = false;
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (!failed && filePath === target && fs.existsSync(target)) {
         failed = true;
         const error = new Error("reservation inspection failed");
@@ -584,20 +600,20 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(source, "utf8")).toBe("source");
-    expect(fs.existsSync(target)).toBe(false);
-    expect(didEvent.eventTrace.internalRoots).toEqual([]);
-    expect(didEvent.eventTrace.coveredRoots).toEqual([{ path: target, recursive: false }]);
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(source, "utf8"), "source");
+    assert.equal(fs.existsSync(target), false);
+    assert.deepEqual(didEvent.eventTrace.internalRoots, []);
+    assert.deepEqual(didEvent.eventTrace.coveredRoots, [{ path: target, recursive: false }]);
   });
 
-  it("reports a destination reservation that stays unreadable", async () => {
+  it("reports a destination reservation that stays unreadable", async (t) => {
     const source = write("source.txt", "source");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalLstat = fs.promises.lstat.bind(fs.promises);
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (filePath === target && fs.existsSync(target)) {
         const error = new Error("reservation unreadable");
         error.code = "EACCES";
@@ -608,21 +624,21 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([]);
-    expect(result.cleanupPaths).toEqual([target]);
-    expect(fs.readFileSync(source, "utf8")).toBe("source");
-    expect(fs.readFileSync(target, "utf8")).toBe("");
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, []);
+    assert.deepEqual(result.cleanupPaths, [target]);
+    assert.equal(fs.readFileSync(source, "utf8"), "source");
+    assert.equal(fs.readFileSync(target, "utf8"), "");
   });
 
-  it("reports an uninspectable create stage as an internal recovery path", async () => {
+  it("reports an uninspectable create stage as an internal recovery path", async (t) => {
     const target = at("target.txt");
     const plan = await prepare([{ kind: "create", path: target }]);
     let didEvent;
     executor.onDidExecuteStep((event) => (didEvent = event));
     const originalOpen = fs.promises.open.bind(fs.promises);
-    spyOn(fs.promises, "open").and.callFake(async (filePath, ...args) => {
+    t.mock.method(fs.promises, "open", async (filePath, ...args) => {
       const handle = await originalOpen(filePath, ...args);
       if (!path.basename(filePath).includes(".lumine-create-")) return handle;
       return {
@@ -635,24 +651,24 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(result.cleanupPaths.length).toBe(1);
-    expect(result.cleanupPaths[0]).toContain(".lumine-create-");
-    expect(fs.existsSync(result.cleanupPaths[0])).toBe(true);
-    expect(didEvent.eventTrace.internalRoots).toEqual([
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(result.cleanupPaths.length, 1);
+    assert.ok(result.cleanupPaths[0].includes(".lumine-create-"));
+    assert.equal(fs.existsSync(result.cleanupPaths[0]), true);
+    assert.deepEqual(didEvent.eventTrace.internalRoots, [
       { path: result.cleanupPaths[0], recursive: false },
     ]);
-    expect(didEvent.eventTrace.coveredRoots).toEqual([]);
+    assert.deepEqual(didEvent.eventTrace.coveredRoots, []);
   });
 
-  it("reports a parent created before its snapshot fails", async () => {
+  it("reports a parent created before its snapshot fails", async (t) => {
     const parent = at("created-parent");
     const target = path.join(parent, "target.txt");
     const plan = await prepare([{ kind: "create", path: target }]);
     const originalLstat = fs.promises.lstat.bind(fs.promises);
     let failed = false;
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (!failed && filePath === parent && fs.existsSync(parent)) {
         failed = true;
         throw new Error("parent inspection failed");
@@ -662,20 +678,20 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([{ kind: "create", path: parent, isDirectory: true }]);
-    expect(result.cleanupPaths).toEqual([parent]);
-    expect(fs.existsSync(parent)).toBe(true);
-    expect(fs.existsSync(target)).toBe(false);
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [{ kind: "create", path: parent, isDirectory: true }]);
+    assert.deepEqual(result.cleanupPaths, [parent]);
+    assert.equal(fs.existsSync(parent), true);
+    assert.equal(fs.existsSync(target), false);
   });
 
-  it("reports a published create when post-commit lstat fails", async () => {
+  it("reports a published create when post-commit lstat fails", async (t) => {
     const target = at("target.txt");
     const plan = await prepare([{ kind: "create", path: target }]);
     const originalLstat = fs.promises.lstat.bind(fs.promises);
     let failed = false;
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (!failed && filePath === target && fs.existsSync(target)) {
         failed = true;
         throw new Error("published target inspection failed");
@@ -685,18 +701,18 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([{ kind: "create", path: target, isDirectory: false }]);
-    expect(fs.existsSync(target)).toBe(true);
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [{ kind: "create", path: target, isDirectory: false }]);
+    assert.equal(fs.existsSync(target), true);
   });
 
-  it("preserves a committed create result when its stage stays unreadable", async () => {
+  it("preserves a committed create result when its stage stays unreadable", async (t) => {
     const target = at("target.txt");
     const plan = await prepare([{ kind: "create", path: target }]);
     const originalLstat = fs.promises.lstat.bind(fs.promises);
     let targetFailed = false;
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (path.basename(filePath).includes(".lumine-create-")) {
         const error = new Error("stage unreadable");
         error.code = "EACCES";
@@ -711,66 +727,66 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([{ kind: "create", path: target, isDirectory: false }]);
-    expect(result.cleanupPaths.length).toBe(1);
-    expect(result.cleanupPaths[0]).toContain(".lumine-create-");
-    expect(fs.existsSync(target)).toBe(true);
-    expect(fs.existsSync(result.cleanupPaths[0])).toBe(true);
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [{ kind: "create", path: target, isDirectory: false }]);
+    assert.equal(result.cleanupPaths.length, 1);
+    assert.ok(result.cleanupPaths[0].includes(".lumine-create-"));
+    assert.equal(fs.existsSync(target), true);
+    assert.equal(fs.existsSync(result.cleanupPaths[0]), true);
   });
 
-  it("reports an owned reservation that cannot be cleaned as a durable create", async () => {
+  it("reports an owned reservation that cannot be cleaned as a durable create", async (t) => {
     const source = write("source.txt", "source");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) throw new Error("publication failed");
       return originalRename(from, to);
     });
     const originalUnlink = fs.promises.unlink.bind(fs.promises);
-    spyOn(fs.promises, "unlink").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "unlink", async (filePath) => {
       if (filePath === target) throw new Error("reservation cleanup failed");
       return originalUnlink(filePath);
     });
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([{ kind: "create", path: target, isDirectory: false }]);
-    expect(result.cleanupPaths).toEqual([target]);
-    expect(fs.readFileSync(source, "utf8")).toBe("source");
-    expect(fs.readFileSync(target, "utf8")).toBe("");
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [{ kind: "create", path: target, isDirectory: false }]);
+    assert.deepEqual(result.cleanupPaths, [target]);
+    assert.equal(fs.readFileSync(source, "utf8"), "source");
+    assert.equal(fs.readFileSync(target, "utf8"), "");
   });
 
-  it("reports the actual Windows reservation type after a directory publish failure", async () => {
+  it("reports the actual Windows reservation type after a directory publish failure", async (t) => {
     if (process.platform !== "win32") return;
     const source = at("source");
     const target = at("target");
     fs.mkdirSync(source);
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) throw new Error("publication failed");
       return originalRename(from, to);
     });
     const originalUnlink = fs.promises.unlink.bind(fs.promises);
-    spyOn(fs.promises, "unlink").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "unlink", async (filePath) => {
       if (filePath === target) throw new Error("reservation cleanup failed");
       return originalUnlink(filePath);
     });
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([{ kind: "create", path: target, isDirectory: false }]);
-    expect(fs.lstatSync(target).isFile()).toBe(true);
-    expect(fs.existsSync(source)).toBe(true);
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, [{ kind: "create", path: target, isDirectory: false }]);
+    assert.equal(fs.lstatSync(target).isFile(), true);
+    assert.equal(fs.existsSync(source), true);
   });
 
-  it("restores an overwritten rename target when publication fails", async () => {
+  it("restores an overwritten rename target when publication fails", async (t) => {
     const source = write("source.txt", "source");
     const target = write("target.txt", "target");
     const plan = await prepare([
@@ -779,7 +795,7 @@ describe("file-operations.executor", () => {
     let didEvent;
     executor.onDidExecuteStep((event) => (didEvent = event));
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("publication refused");
         error.code = "EACCES";
@@ -790,18 +806,18 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(source, "utf8")).toBe("source");
-    expect(fs.readFileSync(target, "utf8")).toBe("target");
-    expect(didEvent.eventTrace.internalRoots.length).toBe(1);
-    expect(didEvent.eventTrace.internalRoots[0].path).toContain(".lumine-backup-");
-    expect(didEvent.eventTrace.internalRoots[0].recursive).toBe(false);
-    expect(didEvent.eventTrace.coveredRoots).toEqual([{ path: target, recursive: false }]);
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(source, "utf8"), "source");
+    assert.equal(fs.readFileSync(target, "utf8"), "target");
+    assert.equal(didEvent.eventTrace.internalRoots.length, 1);
+    assert.ok(didEvent.eventTrace.internalRoots[0].path.includes(".lumine-backup-"));
+    assert.equal(didEvent.eventTrace.internalRoots[0].recursive, false);
+    assert.deepEqual(didEvent.eventTrace.coveredRoots, [{ path: target, recursive: false }]);
   });
 
   for (const crossDevice of [false, true]) {
-    it(`keeps an edited child in an overwritten ${crossDevice ? "EXDEV" : "local"} directory backup`, async () => {
+    it(`keeps an edited child in an overwritten ${crossDevice ? "EXDEV" : "local"} directory backup`, async (t) => {
       const source = write("source.txt", "source");
       const target = at("target");
       write(path.join("target", "nested", "child.txt"), "before");
@@ -809,7 +825,7 @@ describe("file-operations.executor", () => {
         { kind: "rename", oldPath: source, newPath: target, options: { overwrite: true } },
       ]);
       const rename = fs.promises.rename.bind(fs.promises);
-      spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+      t.mock.method(fs.promises, "rename", async (from, to) => {
         if (to === target && (from === source || from.includes(".lumine-copy-"))) {
           if (crossDevice && from === source)
             throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
@@ -821,21 +837,25 @@ describe("file-operations.executor", () => {
 
       const result = await plan.executeNext();
 
-      expect(result.status).toBe("applied");
-      expect(fs.readFileSync(target, "utf8")).toBe("source");
-      expect(result.cleanupPaths).toHaveSize(1);
-      expect(
+      assert.equal(result.status, "applied");
+      assert.equal(fs.readFileSync(target, "utf8"), "source");
+      assert.equal(
+        ((item) => item.size ?? item.length ?? Object.keys(item).length)(result.cleanupPaths),
+        1,
+      );
+      assert.equal(
         fs.readFileSync(path.join(result.cleanupPaths[0], "nested", "child.txt"), "utf8"),
-      ).toBe("edited");
+        "edited",
+      );
     });
   }
 
-  it("renames across devices through a verified staged copy", async () => {
+  it("renames across devices through a verified staged copy", async (t) => {
     const source = write("source.txt", "source contents");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("cross-device");
         error.code = "EXDEV";
@@ -846,15 +866,15 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result).toEqual({
+    assert.deepEqual(result, {
       status: "applied",
       effects: [{ kind: "rename", oldPath: source, newPath: target, isDirectory: false }],
     });
-    expect(fs.existsSync(source)).toBe(false);
-    expect(fs.readFileSync(target, "utf8")).toBe("source contents");
+    assert.equal(fs.existsSync(source), false);
+    assert.equal(fs.readFileSync(target, "utf8"), "source contents");
   });
 
-  it("does not replace a destination that wins the final rename race after inode reuse", async () => {
+  it("does not replace a destination that wins the final rename race after inode reuse", async (t) => {
     const source = write("source.txt", "source contents");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
@@ -862,7 +882,7 @@ describe("file-operations.executor", () => {
     executor.onDidExecuteStep((event) => (didEvent = event));
     const originalOpen = fs.promises.open.bind(fs.promises);
     let reservationIdentity;
-    spyOn(fs.promises, "open").and.callFake(async (filePath, ...args) => {
+    t.mock.method(fs.promises, "open", async (filePath, ...args) => {
       const handle = await originalOpen(filePath, ...args);
       if (filePath !== target) return handle;
       return {
@@ -877,7 +897,7 @@ describe("file-operations.executor", () => {
     const originalRename = fs.promises.rename.bind(fs.promises);
     let reservationObserved = false;
     let externalReplaced = false;
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         reservationObserved = fs.existsSync(target);
         if (fs.existsSync(target)) fs.rmSync(target, { recursive: true, force: true });
@@ -890,7 +910,7 @@ describe("file-operations.executor", () => {
       return originalRename(from, to);
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       const stat = await originalLstat(filePath);
       if (externalReplaced && filePath === target) {
         stat.dev = reservationIdentity.dev;
@@ -901,21 +921,21 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(reservationObserved).toBe(true);
-    expect(fs.readFileSync(source, "utf8")).toBe("source contents");
-    expect(fs.readFileSync(target, "utf8")).toBe("external");
-    expect(didEvent.eventTrace.coveredRoots).toEqual([]);
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(reservationObserved, true);
+    assert.equal(fs.readFileSync(source, "utf8"), "source contents");
+    assert.equal(fs.readFileSync(target, "utf8"), "external");
+    assert.deepEqual(didEvent.eventTrace.coveredRoots, []);
   });
 
-  it("restores an EXDEV source when an inode-reusing destination replaces the publication", async () => {
+  it("restores an EXDEV source when an inode-reusing destination replaces the publication", async (t) => {
     const source = write("source.txt", "source contents");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
     let externalReplaced = false;
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("cross-device");
         error.code = "EXDEV";
@@ -931,7 +951,7 @@ describe("file-operations.executor", () => {
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
     let stagedIdentity;
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       const stat = await originalLstat(filePath);
       if (path.basename(filePath).includes(".lumine-copy-")) {
         stagedIdentity = { dev: stat.dev, ino: stat.ino };
@@ -944,19 +964,19 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(source, "utf8")).toBe("source contents");
-    expect(fs.readFileSync(target, "utf8")).toBe("external");
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(source, "utf8"), "source contents");
+    assert.equal(fs.readFileSync(target, "utf8"), "external");
   });
 
-  it("restores an EXDEV source and reports an unreadable published destination", async () => {
+  it("restores an EXDEV source and reports an unreadable published destination", async (t) => {
     const source = write("source.txt", "source contents");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
     let published = false;
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("cross-device");
         error.code = "EXDEV";
@@ -967,7 +987,7 @@ describe("file-operations.executor", () => {
       return result;
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (published && filePath === target) {
         const error = new Error("destination unreadable");
         error.code = "EACCES";
@@ -978,20 +998,20 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([{ kind: "create", path: target, isDirectory: false }]);
-    expect(result.cleanupPaths).toContain(target);
-    expect(fs.readFileSync(source, "utf8")).toBe("source contents");
-    expect(fs.readFileSync(target, "utf8")).toBe("source contents");
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [{ kind: "create", path: target, isDirectory: false }]);
+    assert.ok(result.cleanupPaths.includes(target));
+    assert.equal(fs.readFileSync(source, "utf8"), "source contents");
+    assert.equal(fs.readFileSync(target, "utf8"), "source contents");
   });
 
-  it("restores late EXDEV source writes instead of deleting them", async () => {
+  it("restores late EXDEV source writes instead of deleting them", async (t) => {
     const source = write("source.txt", "source contents");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("cross-device");
         error.code = "EXDEV";
@@ -1009,13 +1029,13 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(source, "utf8")).toBe("source contents plus late write");
-    expect(fs.existsSync(target)).toBe(false);
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(source, "utf8"), "source contents plus late write");
+    assert.equal(fs.existsSync(target), false);
   });
 
-  it("refreshes referenced descendant identities after an EXDEV directory rename", async () => {
+  it("refreshes referenced descendant identities after an EXDEV directory rename", async (t) => {
     const source = at("source");
     const target = at("target");
     const sourceChild = write(path.join("source", "child.txt"), "child");
@@ -1025,7 +1045,7 @@ describe("file-operations.executor", () => {
       { kind: "delete", path: targetChild },
     ]);
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("cross-device");
         error.code = "EXDEV";
@@ -1034,19 +1054,19 @@ describe("file-operations.executor", () => {
       return originalRename(from, to);
     });
 
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect(fs.existsSync(sourceChild)).toBe(false);
-    expect(fs.existsSync(targetChild)).toBe(false);
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal(fs.existsSync(sourceChild), false);
+    assert.equal(fs.existsSync(targetChild), false);
   });
 
-  it("ignores filesystem-specific directory sizes when verifying an EXDEV copy", async () => {
+  it("ignores filesystem-specific directory sizes when verifying an EXDEV copy", async (t) => {
     const source = at("source");
     const target = at("target");
     write(path.join("source", "nested", "file.txt"), "contents");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("cross-device");
         error.code = "EXDEV";
@@ -1055,17 +1075,17 @@ describe("file-operations.executor", () => {
       return originalRename(from, to);
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       const stat = await originalLstat(filePath);
       if (String(filePath).includes(".lumine-copy-") && stat.isDirectory()) stat.size += 8192;
       return stat;
     });
 
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect(fs.readFileSync(path.join(target, "nested", "file.txt"), "utf8")).toBe("contents");
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal(fs.readFileSync(path.join(target, "nested", "file.txt"), "utf8"), "contents");
   });
 
-  it("reports every EXDEV recovery entry that cleanup could not remove", async () => {
+  it("reports every EXDEV recovery entry that cleanup could not remove", async (t) => {
     const source = write("source.txt", "source");
     const target = write("target.txt", "target");
     const plan = await prepare([
@@ -1074,7 +1094,7 @@ describe("file-operations.executor", () => {
     let didEvent;
     executor.onDidExecuteStep((event) => (didEvent = event));
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("cross-device");
         error.code = "EXDEV";
@@ -1083,7 +1103,7 @@ describe("file-operations.executor", () => {
       return originalRename(from, to);
     });
     const originalUnlink = fs.promises.unlink.bind(fs.promises);
-    spyOn(fs.promises, "unlink").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "unlink", async (filePath) => {
       const name = path.basename(filePath);
       if (name.includes(".lumine-move-") || name.includes(".lumine-backup-")) {
         throw new Error("cleanup refused");
@@ -1093,54 +1113,78 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("applied");
-    expect(result.cleanupPaths.length).toBe(2);
-    expect(result.cleanupPath).toBeUndefined();
-    expect(result.cleanupPaths.some((filePath) => filePath.includes(".lumine-move-"))).toBe(true);
-    expect(result.cleanupPaths.some((filePath) => filePath.includes(".lumine-backup-"))).toBe(true);
-    expect(result.cleanupPaths.every((filePath) => fs.existsSync(filePath))).toBe(true);
+    assert.equal(result.status, "applied");
+    assert.equal(result.cleanupPaths.length, 2);
+    assert.equal(result.cleanupPath, undefined);
+    assert.equal(
+      result.cleanupPaths.some((filePath) => filePath.includes(".lumine-move-")),
+      true,
+    );
+    assert.equal(
+      result.cleanupPaths.some((filePath) => filePath.includes(".lumine-backup-")),
+      true,
+    );
+    assert.equal(
+      result.cleanupPaths.every((filePath) => fs.existsSync(filePath)),
+      true,
+    );
     for (const cleanupPath of result.cleanupPaths) {
-      expect(didEvent.eventTrace.internalRoots).toContain({
-        path: cleanupPath,
-        recursive: false,
-      });
+      assert.ok(
+        didEvent.eventTrace.internalRoots.some((item) =>
+          isDeepStrictEqual(item, {
+            path: cleanupPath,
+            recursive: false,
+          }),
+        ),
+      );
     }
-    expect(didEvent.eventTrace.coveredRoots).toContain({ path: source, recursive: false });
-    expect(didEvent.eventTrace.coveredRoots).toContain({ path: target, recursive: false });
+    assert.ok(
+      didEvent.eventTrace.coveredRoots.some((item) =>
+        isDeepStrictEqual(item, { path: source, recursive: false }),
+      ),
+    );
+    assert.ok(
+      didEvent.eventTrace.coveredRoots.some((item) =>
+        isDeepStrictEqual(item, { path: target, recursive: false }),
+      ),
+    );
   });
 
-  it("does not delete an entry that claimed the EXDEV copy path first", async () => {
+  it("does not delete an entry that claimed the EXDEV copy path first", async (t) => {
     const source = write("source.txt", "source");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const rename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target)
         throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
       return rename(from, to);
     });
     const copy = fs.promises.cp.bind(fs.promises);
-    spyOn(fs.promises, "cp").and.callFake(async (from, to, options) => {
+    t.mock.method(fs.promises, "cp", async (from, to, options) => {
       fs.writeFileSync(to, "other writer", { flag: "wx" });
       return copy(from, to, options);
     });
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(source, "utf8")).toBe("source");
-    expect(fs.existsSync(target)).toBeFalse();
-    expect(result.cleanupPaths).toHaveSize(1);
-    expect(fs.readFileSync(result.cleanupPaths[0], "utf8")).toBe("other writer");
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(source, "utf8"), "source");
+    assert.equal(fs.existsSync(target), false);
+    assert.equal(
+      ((item) => item.size ?? item.length ?? Object.keys(item).length)(result.cleanupPaths),
+      1,
+    );
+    assert.equal(fs.readFileSync(result.cleanupPaths[0], "utf8"), "other writer");
   });
 
-  it("restores an EXDEV source when copying fails", async () => {
+  it("restores an EXDEV source when copying fails", async (t) => {
     const source = write("source.txt", "source contents");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("cross-device");
         error.code = "EXDEV";
@@ -1148,7 +1192,7 @@ describe("file-operations.executor", () => {
       }
       return originalRename(from, to);
     });
-    spyOn(fs.promises, "cp").and.callFake(async (_from, to) => {
+    t.mock.method(fs.promises, "cp", async (_from, to) => {
       fs.writeFileSync(to, "partial");
       const error = new Error("disk full");
       error.code = "ENOSPC";
@@ -1157,14 +1201,14 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(source, "utf8")).toBe("source contents");
-    expect(fs.existsSync(target)).toBe(false);
-    expect(fs.readdirSync(root).sort()).toEqual(["source.txt"]);
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(source, "utf8"), "source contents");
+    assert.equal(fs.existsSync(target), false);
+    assert.deepEqual(fs.readdirSync(root).sort(), ["source.txt"]);
   });
 
-  it("preserves a directory tree during EXDEV rename", async () => {
+  it("preserves a directory tree during EXDEV rename", async (t) => {
     const source = at("source");
     const target = at("target");
     fs.mkdirSync(source);
@@ -1173,7 +1217,7 @@ describe("file-operations.executor", () => {
     let didEvent;
     executor.onDidExecuteStep((event) => (didEvent = event));
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("cross-device");
         error.code = "EXDEV";
@@ -1184,22 +1228,33 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("applied");
-    expect(fs.readFileSync(path.join(target, "nested", "file.txt"), "utf8")).toBe("contents");
-    expect(fs.existsSync(source)).toBe(false);
-    expect(didEvent.eventTrace.internalRoots.length).toBe(2);
-    expect(didEvent.eventTrace.internalRoots.every(({ recursive }) => recursive)).toBe(true);
-    expect(didEvent.eventTrace.coveredRoots).toContain({ path: source, recursive: true });
-    expect(didEvent.eventTrace.coveredRoots).toContain({ path: target, recursive: true });
+    assert.equal(result.status, "applied");
+    assert.equal(fs.readFileSync(path.join(target, "nested", "file.txt"), "utf8"), "contents");
+    assert.equal(fs.existsSync(source), false);
+    assert.equal(didEvent.eventTrace.internalRoots.length, 2);
+    assert.equal(
+      didEvent.eventTrace.internalRoots.every(({ recursive }) => recursive),
+      true,
+    );
+    assert.ok(
+      didEvent.eventTrace.coveredRoots.some((item) =>
+        isDeepStrictEqual(item, { path: source, recursive: true }),
+      ),
+    );
+    assert.ok(
+      didEvent.eventTrace.coveredRoots.some((item) =>
+        isDeepStrictEqual(item, { path: target, recursive: true }),
+      ),
+    );
   });
 
-  it("preserves a dangling symbolic link during EXDEV rename", async () => {
+  it("preserves a dangling symbolic link during EXDEV rename", async (t) => {
     const source = at("source-link");
     const target = at("target-link");
     fs.symlinkSync("missing-target", source, "file");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) {
         const error = new Error("cross-device");
         error.code = "EXDEV";
@@ -1210,10 +1265,10 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("applied");
-    expect(fs.lstatSync(target).isSymbolicLink()).toBe(true);
-    expect(fs.readlinkSync(target)).toBe("missing-target");
-    expect(() => fs.lstatSync(source)).toThrow();
+    assert.equal(result.status, "applied");
+    assert.equal(fs.lstatSync(target).isSymbolicLink(), true);
+    assert.equal(fs.readlinkSync(target), "missing-target");
+    assert.throws(() => fs.lstatSync(source));
   });
 
   it("renames a symbolic link without touching its referent", async () => {
@@ -1225,13 +1280,13 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result).toEqual({
+    assert.deepEqual(result, {
       status: "applied",
       effects: [{ kind: "rename", oldPath: source, newPath: target, isDirectory: false }],
     });
-    expect(fs.lstatSync(target).isSymbolicLink()).toBe(true);
-    expect(fs.readlinkSync(target)).toBe(path.basename(referent));
-    expect(fs.readFileSync(referent, "utf8")).toBe("referent");
+    assert.equal(fs.lstatSync(target).isSymbolicLink(), true);
+    assert.equal(fs.readlinkSync(target), path.basename(referent));
+    assert.equal(fs.readFileSync(referent, "utf8"), "referent");
   });
 
   it("deletes a dangling symbolic link as a leaf", async () => {
@@ -1241,50 +1296,50 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result).toEqual({
+    assert.deepEqual(result, {
       status: "applied",
       effects: [{ kind: "delete", path: target, isDirectory: false }],
     });
-    expect(fs.existsSync(target)).toBe(false);
-    expect(() => fs.lstatSync(target)).toThrow();
+    assert.equal(fs.existsSync(target), false);
+    assert.throws(() => fs.lstatSync(target));
   });
 
-  it("reports a committed delete when parent bookkeeping fails", async () => {
+  it("reports a committed delete when parent bookkeeping fails", async (t) => {
     const target = write("target.txt", "target");
     const plan = await prepare([{ kind: "delete", path: target }]);
     const originalUnlink = fs.promises.unlink.bind(fs.promises);
     let deleted = false;
-    spyOn(fs.promises, "unlink").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "unlink", async (filePath) => {
       const result = await originalUnlink(filePath);
       if (path.basename(filePath).includes(".lumine-delete-")) deleted = true;
       return result;
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (deleted && filePath === root) throw new Error("bookkeeping failed");
       return originalLstat(filePath);
     });
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([{ kind: "delete", path: target, isDirectory: false }]);
-    expect(fs.existsSync(target)).toBe(false);
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [{ kind: "delete", path: target, isDirectory: false }]);
+    assert.equal(fs.existsSync(target), false);
   });
 
-  it("reports a moved delete tombstone when recovery paths stay unreadable", async () => {
+  it("reports a moved delete tombstone when recovery paths stay unreadable", async (t) => {
     const target = write("target.txt", "target");
     const plan = await prepare([{ kind: "delete", path: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
     let tombstone;
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       const result = await originalRename(from, to);
       if (from === target) tombstone = to;
       return result;
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (tombstone && (filePath === tombstone || filePath === target)) {
         const error = new Error("delete path unreadable");
         error.code = "EACCES";
@@ -1295,12 +1350,12 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([{ kind: "delete", path: target, isDirectory: false }]);
-    expect(result.cleanupPaths).toEqual([tombstone]);
-    expect(fs.existsSync(target)).toBe(false);
-    expect(fs.existsSync(tombstone)).toBe(true);
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [{ kind: "delete", path: target, isDirectory: false }]);
+    assert.deepEqual(result.cleanupPaths, [tombstone]);
+    assert.equal(fs.existsSync(target), false);
+    assert.equal(fs.existsSync(tombstone), true);
   });
 
   it("overwrites a symlink without changing its referent", async () => {
@@ -1311,10 +1366,10 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("applied");
-    expect(fs.lstatSync(target).isFile()).toBe(true);
-    expect(fs.readFileSync(target, "utf8")).toBe("");
-    expect(fs.readFileSync(referent, "utf8")).toBe("referent");
+    assert.equal(result.status, "applied");
+    assert.equal(fs.lstatSync(target).isFile(), true);
+    assert.equal(fs.readFileSync(target, "utf8"), "");
+    assert.equal(fs.readFileSync(referent, "utf8"), "referent");
   });
 
   it("deletes an empty directory without recursive", async () => {
@@ -1322,7 +1377,7 @@ describe("file-operations.executor", () => {
     fs.mkdirSync(directory);
     const plan = await prepare([{ kind: "delete", path: directory }]);
 
-    expect(await plan.executeNext()).toEqual({
+    assert.deepEqual(await plan.executeNext(), {
       status: "applied",
       effects: [{ kind: "delete", path: directory, isDirectory: true }],
     });
@@ -1334,9 +1389,9 @@ describe("file-operations.executor", () => {
 
     const result = await executor.prepare([{ kind: "delete", path: directory }]);
 
-    expect(result.status).toBe("failed");
-    expect(result.reason).toContain("non-empty directory");
-    expect(fs.existsSync(directory)).toBe(true);
+    assert.equal(result.status, "failed");
+    assert.ok(result.reason.includes("non-empty directory"));
+    assert.equal(fs.existsSync(directory), true);
   });
 
   it("revalidates an empty-directory listing before deleting it", async () => {
@@ -1348,9 +1403,9 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(child, "utf8")).toBe("late");
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(child, "utf8"), "late");
   });
 
   it("deletes a directory recursively", async () => {
@@ -1358,36 +1413,36 @@ describe("file-operations.executor", () => {
     write(path.join("full", "nested", "file.txt"));
     const plan = await prepare([{ kind: "delete", path: directory, options: { recursive: true } }]);
 
-    expect((await plan.executeNext()).status).toBe("applied");
-    expect(fs.existsSync(directory)).toBe(false);
+    assert.equal((await plan.executeNext()).status, "applied");
+    assert.equal(fs.existsSync(directory), false);
   });
 
-  it("restores a directory if a child changed while it was moved for recursive deletion", async () => {
+  it("restores a directory if a child changed while it was moved for recursive deletion", async (t) => {
     const directory = at("full");
     const child = write(path.join("full", "nested", "file.txt"), "before");
     const plan = await prepare([{ kind: "delete", path: directory, options: { recursive: true } }]);
     const rename = fs.promises.rename.bind(fs.promises);
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       await rename(from, to);
       if (from === directory) fs.writeFileSync(path.join(to, "nested", "file.txt"), "edited");
     });
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.readFileSync(child, "utf8")).toBe("edited");
-    expect(fs.readdirSync(root)).toEqual(["full"]);
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.readFileSync(child, "utf8"), "edited");
+    assert.deepEqual(fs.readdirSync(root), ["full"]);
   });
 
-  it("reports exact remaining child effects after a partial recursive delete", async () => {
+  it("reports exact remaining child effects after a partial recursive delete", async (t) => {
     const directory = at("full");
     const first = write(path.join("full", "first.txt"), "first");
     write(path.join("full", "second.txt"), "second");
     const plan = await prepare([{ kind: "delete", path: directory, options: { recursive: true } }]);
     let didEvent;
     executor.onDidExecuteStep((event) => (didEvent = event));
-    spyOn(fs.promises, "rm").and.callFake(async (target) => {
+    t.mock.method(fs.promises, "rm", async (target) => {
       if (path.basename(target).includes("lumine-delete")) {
         await fs.promises.unlink(path.join(target, "first.txt"));
         throw new Error("partial removal");
@@ -1397,19 +1452,19 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([{ kind: "delete", path: first, isDirectory: false }]);
-    expect(didEvent.eventTrace.internalRoots.length).toBe(1);
-    expect(didEvent.eventTrace.internalRoots[0].path).toContain(".lumine-delete-");
-    expect(didEvent.eventTrace.internalRoots[0].recursive).toBe(true);
-    expect(didEvent.eventTrace.coveredRoots).toEqual([
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [{ kind: "delete", path: first, isDirectory: false }]);
+    assert.equal(didEvent.eventTrace.internalRoots.length, 1);
+    assert.ok(didEvent.eventTrace.internalRoots[0].path.includes(".lumine-delete-"));
+    assert.equal(didEvent.eventTrace.internalRoots[0].recursive, true);
+    assert.deepEqual(didEvent.eventTrace.coveredRoots, [
       { path: directory, recursive: true },
       { path: first, recursive: false },
     ]);
-    expect(fs.existsSync(directory)).toBe(true);
-    expect(fs.existsSync(first)).toBe(false);
-    expect(fs.readFileSync(path.join(directory, "second.txt"), "utf8")).toBe("second");
+    assert.equal(fs.existsSync(directory), true);
+    assert.equal(fs.existsSync(first), false);
+    assert.equal(fs.readFileSync(path.join(directory, "second.txt"), "utf8"), "second");
   });
 
   it("aborts prepare and execute without mutation", async () => {
@@ -1419,21 +1474,21 @@ describe("file-operations.executor", () => {
     const failed = await executor.prepare([{ kind: "create", path: target }], {
       signal: controller.signal,
     });
-    expect(failed.status).toBe("failed");
+    assert.equal(failed.status, "failed");
 
     const plan = await prepare([{ kind: "create", path: target }]);
     const result = await plan.executeNext({ signal: controller.signal });
-    expect(result.status).toBe("failed");
-    expect(result.effects).toEqual([]);
-    expect(fs.existsSync(target)).toBe(false);
+    assert.equal(result.status, "failed");
+    assert.deepEqual(result.effects, []);
+    assert.equal(fs.existsSync(target), false);
   });
 
   it("treats an identical rename as a successful no-op", async () => {
     const target = write("same.txt", "same");
     const plan = await prepare([{ kind: "rename", oldPath: target, newPath: target }]);
 
-    expect(await plan.executeNext()).toEqual({ status: "skipped", effects: [] });
-    expect(fs.readFileSync(target, "utf8")).toBe("same");
+    assert.deepEqual(await plan.executeNext(), { status: "skipped", effects: [] });
+    assert.equal(fs.readFileSync(target, "utf8"), "same");
   });
 
   it("applies a case-only rename without replacing another entry", async () => {
@@ -1443,9 +1498,9 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("applied");
-    expect(fs.readdirSync(root)).toContain("mixedcase.txt");
-    expect(fs.readFileSync(target, "utf8")).toBe("case");
+    assert.equal(result.status, "applied");
+    assert.ok(fs.readdirSync(root).includes("mixedcase.txt"));
+    assert.equal(fs.readFileSync(target, "utf8"), "case");
   });
 
   it("applies a case-only rename of a file created by an earlier plan step", async () => {
@@ -1456,28 +1511,28 @@ describe("file-operations.executor", () => {
       { kind: "rename", oldPath: source, newPath: target },
     ]);
 
-    expect(plan.describe()).toEqual([{ status: "apply" }, { status: "apply" }]);
+    assert.deepEqual(plan.describe(), [{ status: "apply" }, { status: "apply" }]);
     const createResult = await plan.executeNext();
-    expect(createResult.status).toBe("applied", createResult.reason);
+    assert.equal(createResult.status, "applied", createResult.reason);
     const renameResult = await plan.executeNext();
-    expect(renameResult.status).toBe("applied", renameResult.reason);
-    expect(fs.readdirSync(root)).toContain("mixedcase.txt");
+    assert.equal(renameResult.status, "applied", renameResult.reason);
+    assert.ok(fs.readdirSync(root).includes("mixedcase.txt"));
   });
 
-  it("reports a committed rename when post-commit bookkeeping fails", async () => {
+  it("reports a committed rename when post-commit bookkeeping fails", async (t) => {
     const source = write("source.txt", "source");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
     let published = false;
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       const result = await originalRename(from, to);
       if (from === source && to === target) published = true;
       return result;
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
     let publishedTargetReads = 0;
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (published && filePath === target && ++publishedTargetReads === 2) {
         throw new Error("bookkeeping failed");
       }
@@ -1486,28 +1541,28 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [
       { kind: "rename", oldPath: source, newPath: target, isDirectory: false },
     ]);
-    expect(fs.existsSync(source)).toBe(false);
-    expect(fs.readFileSync(target, "utf8")).toBe("source");
+    assert.equal(fs.existsSync(source), false);
+    assert.equal(fs.readFileSync(target, "utf8"), "source");
   });
 
-  it("reports a committed local rename when its destination stays unreadable", async () => {
+  it("reports a committed local rename when its destination stays unreadable", async (t) => {
     const source = write("source.txt", "source");
     const target = at("target.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
     let published = false;
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       const result = await originalRename(from, to);
       if (from === source && to === target) published = true;
       return result;
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (published && filePath === target) {
         const error = new Error("destination unreadable");
         error.code = "EACCES";
@@ -1518,30 +1573,30 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [
       { kind: "rename", oldPath: source, newPath: target, isDirectory: false },
     ]);
-    expect(result.cleanupPaths).toEqual([target]);
-    expect(fs.existsSync(source)).toBe(false);
-    expect(fs.readFileSync(target, "utf8")).toBe("source");
+    assert.deepEqual(result.cleanupPaths, [target]);
+    assert.equal(fs.existsSync(source), false);
+    assert.equal(fs.readFileSync(target, "utf8"), "source");
   });
 
-  it("reports a committed case-only rename when its destination stays unreadable", async () => {
+  it("reports a committed case-only rename when its destination stays unreadable", async (t) => {
     if (process.platform !== "win32") return;
     const source = write("MixedCase.txt", "source");
     const target = at("mixedcase.txt");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     const originalRename = fs.promises.rename.bind(fs.promises);
     let published = false;
-    spyOn(fs.promises, "rename").and.callFake(async (from, to) => {
+    t.mock.method(fs.promises, "rename", async (from, to) => {
       const result = await originalRename(from, to);
       if (path.basename(from).includes(".lumine-case-") && to === target) published = true;
       return result;
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
-    spyOn(fs.promises, "lstat").and.callFake(async (filePath) => {
+    t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (published && filePath === target) {
         const error = new Error("destination unreadable");
         error.code = "EACCES";
@@ -1552,13 +1607,13 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("failed");
-    expect(result.partial).toBe(true);
-    expect(result.effects).toEqual([
+    assert.equal(result.status, "failed");
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.effects, [
       { kind: "rename", oldPath: source, newPath: target, isDirectory: false },
     ]);
-    expect(result.cleanupPaths).toEqual([target]);
-    expect(fs.readdirSync(root)).toContain("mixedcase.txt");
+    assert.deepEqual(result.cleanupPaths, [target]);
+    assert.ok(fs.readdirSync(root).includes("mixedcase.txt"));
   });
 
   it("treats distinct hard-link names as a destination conflict", async () => {
@@ -1568,8 +1623,8 @@ describe("file-operations.executor", () => {
 
     const result = await executor.prepare([{ kind: "rename", oldPath: source, newPath: target }]);
 
-    expect(result.status).toBe("failed");
-    expect(result.reason).toContain("already exists");
+    assert.equal(result.status, "failed");
+    assert.ok(result.reason.includes("already exists"));
   });
 
   it("can overwrite a distinct hard-link name without treating its ctime change as stale", async () => {
@@ -1582,9 +1637,9 @@ describe("file-operations.executor", () => {
 
     const result = await plan.executeNext();
 
-    expect(result.status).toBe("applied");
-    expect(fs.existsSync(source)).toBe(false);
-    expect(fs.readFileSync(target, "utf8")).toBe("linked");
+    assert.equal(result.status, "applied");
+    assert.equal(fs.existsSync(source), false);
+    assert.equal(fs.readFileSync(target, "utf8"), "linked");
   });
 
   it("refuses to move a directory into itself or replace its ancestor", async () => {
@@ -1603,15 +1658,15 @@ describe("file-operations.executor", () => {
       },
     ]);
 
-    expect(intoSelf.status).toBe("failed");
-    expect(overAncestor.status).toBe("failed");
+    assert.equal(intoSelf.status, "failed");
+    assert.equal(overAncestor.status, "failed");
   });
 
   it("refuses filesystem roots and a symlink used as a destination parent", async () => {
     const rootResult = await executor.prepare([
       { kind: "delete", path: path.parse(root).root, options: { recursive: true } },
     ]);
-    expect(rootResult.status).toBe("failed");
+    assert.equal(rootResult.status, "failed");
 
     const realDirectory = at("real");
     const linkedDirectory = at("linked");
@@ -1624,7 +1679,7 @@ describe("file-operations.executor", () => {
     const linkedResult = await executor.prepare([
       { kind: "create", path: path.join(linkedDirectory, "file.txt") },
     ]);
-    expect(linkedResult.status).toBe("failed");
-    expect(linkedResult.reason).toContain("not a directory");
+    assert.equal(linkedResult.status, "failed");
+    assert.ok(linkedResult.reason.includes("not a directory"));
   });
 });
