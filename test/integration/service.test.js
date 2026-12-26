@@ -144,10 +144,7 @@ describe("file-operations package service", () => {
       assert.equal(result.reason, "rename bookkeeping failed");
       assert.equal(result.partial, true);
       assert.deepEqual(result.effects, effects);
-      assert.deepEqual(
-        settled.mock.calls.map((call) => call.arguments),
-        [["failed", effects, target]],
-      );
+      assert.deepEqual(globalThis.callArgs(settled), [["failed", effects, target]]);
       assert.equal(editor.getText(), "unsaved edit");
       assert.equal(fs.readFileSync(target, "utf8"), "original on disk");
       const targetEditor = await workspace.open(target, { searchAllPanes: true });

@@ -199,8 +199,8 @@ describe("file-operations.executor", () => {
       { path: missing, status: "missing" },
     ]);
     // Repository discovery may inspect unrelated .git paths on the same fs.
-    const inspected = lstat.mock.calls
-      .map((call) => call.arguments)
+    const inspected = globalThis
+      .callArgs(lstat)
       .filter(([target]) => target.startsWith(root + path.sep));
     assert.deepEqual(inspected, [[file], [missing]]);
 
@@ -278,7 +278,7 @@ describe("file-operations.executor", () => {
     assert.equal(Object.isFrozen(didEvent.eventTrace), true);
     assert.equal(Object.isFrozen(didEvent.eventTrace.internalRoots), true);
     assert.equal(Object.isFrozen(didEvent.eventTrace.coveredRoots), true);
-    assert.ok(didEvent.operationIndex === 0);
+    assert.equal(didEvent.operationIndex, 0);
     assert.equal(didEvent.id, willEvent.id);
     assert.equal(didEvent.eventTrace.internalRoots.length, 1);
     assert.ok(didEvent.eventTrace.internalRoots[0].path.includes(".lumine-create-"));
