@@ -10,6 +10,7 @@ let FileOperationsExecutor;
 describe("file-operations.executor", () => {
   let root;
   let executor;
+  const plans = new Set();
 
   const at = (...parts) => path.join(root, ...parts);
   const write = (relativePath, contents = relativePath) => {
@@ -21,16 +22,40 @@ describe("file-operations.executor", () => {
   const prepare = async (operations, options) => {
     const result = await executor.prepare(operations, options);
     assert.equal(result.status, "ready", result.reason);
+    plans.add(result.plan);
     return result.plan;
   };
 
+  async function prepareRename(contents = "source") {
+    const source = write("source.txt", contents);
+    const target = at("target.txt");
+    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
+    return { source, target, plan };
+  }
+
+  // Force only the initial move across devices. Staging, publication and
+  // rollback still use real renames, including when a test edits the copy.
+  function forceCrossDeviceRename(t, source, target, onPublished) {
+    const rename = fs.promises.rename.bind(fs.promises);
+    t.mock.method(fs.promises, "rename", async (from, to) => {
+      if (from === source && to === target)
+        throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+      await rename(from, to);
+      if (to === target && path.basename(from).includes(".lumine-copy-")) onPublished?.();
+    });
+  }
+
   beforeEach(() => {
     FileOperationsExecutor = require("../../lib/executor");
-    root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lumine-file-operations-"));
+    root = fs.mkdtempSync(
+      path.join(fs.realpathSync.native(os.tmpdir()), "lumine-file-operations-"),
+    );
     executor = new FileOperationsExecutor();
   });
 
   afterEach(() => {
+    for (const plan of plans) plan.dispose();
+    plans.clear();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
@@ -51,29 +76,26 @@ describe("file-operations.executor", () => {
   });
 
   it("waits for document move readiness before changing disk", async () => {
-    const source = write("source.txt", "keep");
-    const target = at("target.txt");
-    let release;
-    const ready = new Promise((resolve) => {
-      release = resolve;
-    });
-    let notifyStarted;
-    const started = new Promise((resolve) => {
-      notifyStarted = resolve;
-    });
+    const ready = Promise.withResolvers();
+    const started = Promise.withResolvers();
     executor = new FileOperationsExecutor({
       beginFileMove() {
-        notifyStarted();
-        return { ready, async complete() {} };
+        started.resolve(true);
+        return { ready: ready.promise, async complete() {} };
       },
     });
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
+    const { source, target, plan } = await prepareRename("keep");
     const execution = plan.executeNext();
-    await started;
-    assert.equal(fs.readFileSync(source, "utf8"), "keep");
-    assert.equal(fs.existsSync(target), false);
-    release();
-    assert.equal((await execution).status, "applied");
+    let result;
+    try {
+      assert.equal(await Promise.race([started.promise, execution]), true);
+      assert.equal(fs.readFileSync(source, "utf8"), "keep");
+      assert.equal(fs.existsSync(target), false);
+    } finally {
+      ready.resolve();
+      result = await execution;
+    }
+    assert.equal(result.status, "applied");
     assert.equal(fs.readFileSync(target, "utf8"), "keep");
   });
 
@@ -430,9 +452,7 @@ describe("file-operations.executor", () => {
   });
 
   it("rejects a source replaced between prepare and execute", async () => {
-    const source = write("source.txt", "source");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
+    const { source, target, plan } = await prepareRename();
     fs.rmSync(source);
     fs.writeFileSync(source, "replacement");
 
@@ -581,9 +601,7 @@ describe("file-operations.executor", () => {
   });
 
   it("cleans and covers a destination reservation when its first lstat fails", async (t) => {
-    const source = write("source.txt", "source");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
+    const { source, target, plan } = await prepareRename();
     let didEvent;
     executor.onDidExecuteStep((event) => (didEvent = event));
     const originalLstat = fs.promises.lstat.bind(fs.promises);
@@ -609,9 +627,7 @@ describe("file-operations.executor", () => {
   });
 
   it("reports a destination reservation that stays unreadable", async (t) => {
-    const source = write("source.txt", "source");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
+    const { source, target, plan } = await prepareRename();
     const originalLstat = fs.promises.lstat.bind(fs.promises);
     t.mock.method(fs.promises, "lstat", async (filePath) => {
       if (filePath === target && fs.existsSync(target)) {
@@ -737,9 +753,7 @@ describe("file-operations.executor", () => {
   });
 
   it("reports an owned reservation that cannot be cleaned as a durable create", async (t) => {
-    const source = write("source.txt", "source");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
+    const { source, target, plan } = await prepareRename();
     const originalRename = fs.promises.rename.bind(fs.promises);
     t.mock.method(fs.promises, "rename", async (from, to) => {
       if (from === source && to === target) throw new Error("publication failed");
@@ -851,18 +865,8 @@ describe("file-operations.executor", () => {
   }
 
   it("renames across devices through a verified staged copy", async (t) => {
-    const source = write("source.txt", "source contents");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
-    const originalRename = fs.promises.rename.bind(fs.promises);
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target) {
-        const error = new Error("cross-device");
-        error.code = "EXDEV";
-        throw error;
-      }
-      return originalRename(from, to);
-    });
+    const { source, target, plan } = await prepareRename("source contents");
+    forceCrossDeviceRename(t, source, target);
 
     const result = await plan.executeNext();
 
@@ -875,9 +879,7 @@ describe("file-operations.executor", () => {
   });
 
   it("does not replace a destination that wins the final rename race after inode reuse", async (t) => {
-    const source = write("source.txt", "source contents");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
+    const { source, target, plan } = await prepareRename("source contents");
     let didEvent;
     executor.onDidExecuteStep((event) => (didEvent = event));
     const originalOpen = fs.promises.open.bind(fs.promises);
@@ -930,24 +932,12 @@ describe("file-operations.executor", () => {
   });
 
   it("restores an EXDEV source when an inode-reusing destination replaces the publication", async (t) => {
-    const source = write("source.txt", "source contents");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
-    const originalRename = fs.promises.rename.bind(fs.promises);
+    const { source, target, plan } = await prepareRename("source contents");
     let externalReplaced = false;
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target) {
-        const error = new Error("cross-device");
-        error.code = "EXDEV";
-        throw error;
-      }
-      const result = await originalRename(from, to);
-      if (path.basename(from).includes(".lumine-copy-") && to === target) {
-        fs.rmSync(target, { recursive: true, force: true });
-        fs.writeFileSync(target, "external");
-        externalReplaced = true;
-      }
-      return result;
+    forceCrossDeviceRename(t, source, target, () => {
+      fs.rmSync(target, { recursive: true, force: true });
+      fs.writeFileSync(target, "external");
+      externalReplaced = true;
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
     let stagedIdentity;
@@ -971,20 +961,10 @@ describe("file-operations.executor", () => {
   });
 
   it("restores an EXDEV source and reports an unreadable published destination", async (t) => {
-    const source = write("source.txt", "source contents");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
-    const originalRename = fs.promises.rename.bind(fs.promises);
+    const { source, target, plan } = await prepareRename("source contents");
     let published = false;
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target) {
-        const error = new Error("cross-device");
-        error.code = "EXDEV";
-        throw error;
-      }
-      const result = await originalRename(from, to);
-      if (path.basename(from).includes(".lumine-copy-") && to === target) published = true;
-      return result;
+    forceCrossDeviceRename(t, source, target, () => {
+      published = true;
     });
     const originalLstat = fs.promises.lstat.bind(fs.promises);
     t.mock.method(fs.promises, "lstat", async (filePath) => {
@@ -1007,24 +987,12 @@ describe("file-operations.executor", () => {
   });
 
   it("restores late EXDEV source writes instead of deleting them", async (t) => {
-    const source = write("source.txt", "source contents");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
-    const originalRename = fs.promises.rename.bind(fs.promises);
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target) {
-        const error = new Error("cross-device");
-        error.code = "EXDEV";
-        throw error;
-      }
-      const result = await originalRename(from, to);
-      if (path.basename(from).includes(".lumine-copy-") && to === target) {
-        const tombstone = fs
-          .readdirSync(root)
-          .find((name) => name.includes(".source.txt.lumine-move-"));
-        fs.appendFileSync(path.join(root, tombstone), " plus late write");
-      }
-      return result;
+    const { source, target, plan } = await prepareRename("source contents");
+    forceCrossDeviceRename(t, source, target, () => {
+      const tombstone = fs
+        .readdirSync(root)
+        .find((name) => name.includes(".source.txt.lumine-move-"));
+      fs.appendFileSync(path.join(root, tombstone), " plus late write");
     });
 
     const result = await plan.executeNext();
@@ -1044,15 +1012,7 @@ describe("file-operations.executor", () => {
       { kind: "rename", oldPath: source, newPath: target },
       { kind: "delete", path: targetChild },
     ]);
-    const originalRename = fs.promises.rename.bind(fs.promises);
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target) {
-        const error = new Error("cross-device");
-        error.code = "EXDEV";
-        throw error;
-      }
-      return originalRename(from, to);
-    });
+    forceCrossDeviceRename(t, source, target);
 
     assert.equal((await plan.executeNext()).status, "applied");
     assert.equal((await plan.executeNext()).status, "applied");
@@ -1065,15 +1025,7 @@ describe("file-operations.executor", () => {
     const target = at("target");
     write(path.join("source", "nested", "file.txt"), "contents");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
-    const originalRename = fs.promises.rename.bind(fs.promises);
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target) {
-        const error = new Error("cross-device");
-        error.code = "EXDEV";
-        throw error;
-      }
-      return originalRename(from, to);
-    });
+    forceCrossDeviceRename(t, source, target);
     const originalLstat = fs.promises.lstat.bind(fs.promises);
     t.mock.method(fs.promises, "lstat", async (filePath) => {
       const stat = await originalLstat(filePath);
@@ -1093,15 +1045,7 @@ describe("file-operations.executor", () => {
     ]);
     let didEvent;
     executor.onDidExecuteStep((event) => (didEvent = event));
-    const originalRename = fs.promises.rename.bind(fs.promises);
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target) {
-        const error = new Error("cross-device");
-        error.code = "EXDEV";
-        throw error;
-      }
-      return originalRename(from, to);
-    });
+    forceCrossDeviceRename(t, source, target);
     const originalUnlink = fs.promises.unlink.bind(fs.promises);
     t.mock.method(fs.promises, "unlink", async (filePath) => {
       const name = path.basename(filePath);
@@ -1151,15 +1095,8 @@ describe("file-operations.executor", () => {
   });
 
   it("does not delete an entry that claimed the EXDEV copy path first", async (t) => {
-    const source = write("source.txt", "source");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
-    const rename = fs.promises.rename.bind(fs.promises);
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target)
-        throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
-      return rename(from, to);
-    });
+    const { source, target, plan } = await prepareRename();
+    forceCrossDeviceRename(t, source, target);
     const copy = fs.promises.cp.bind(fs.promises);
     t.mock.method(fs.promises, "cp", async (from, to, options) => {
       fs.writeFileSync(to, "other writer", { flag: "wx" });
@@ -1180,18 +1117,8 @@ describe("file-operations.executor", () => {
   });
 
   it("restores an EXDEV source when copying fails", async (t) => {
-    const source = write("source.txt", "source contents");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
-    const originalRename = fs.promises.rename.bind(fs.promises);
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target) {
-        const error = new Error("cross-device");
-        error.code = "EXDEV";
-        throw error;
-      }
-      return originalRename(from, to);
-    });
+    const { source, target, plan } = await prepareRename("source contents");
+    forceCrossDeviceRename(t, source, target);
     t.mock.method(fs.promises, "cp", async (_from, to) => {
       fs.writeFileSync(to, "partial");
       const error = new Error("disk full");
@@ -1216,15 +1143,7 @@ describe("file-operations.executor", () => {
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
     let didEvent;
     executor.onDidExecuteStep((event) => (didEvent = event));
-    const originalRename = fs.promises.rename.bind(fs.promises);
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target) {
-        const error = new Error("cross-device");
-        error.code = "EXDEV";
-        throw error;
-      }
-      return originalRename(from, to);
-    });
+    forceCrossDeviceRename(t, source, target);
 
     const result = await plan.executeNext();
 
@@ -1253,15 +1172,7 @@ describe("file-operations.executor", () => {
     const target = at("target-link");
     fs.symlinkSync("missing-target", source, "file");
     const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
-    const originalRename = fs.promises.rename.bind(fs.promises);
-    t.mock.method(fs.promises, "rename", async (from, to) => {
-      if (from === source && to === target) {
-        const error = new Error("cross-device");
-        error.code = "EXDEV";
-        throw error;
-      }
-      return originalRename(from, to);
-    });
+    forceCrossDeviceRename(t, source, target);
 
     const result = await plan.executeNext();
 
@@ -1520,9 +1431,7 @@ describe("file-operations.executor", () => {
   });
 
   it("reports a committed rename when post-commit bookkeeping fails", async (t) => {
-    const source = write("source.txt", "source");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
+    const { source, target, plan } = await prepareRename();
     const originalRename = fs.promises.rename.bind(fs.promises);
     let published = false;
     t.mock.method(fs.promises, "rename", async (from, to) => {
@@ -1551,9 +1460,7 @@ describe("file-operations.executor", () => {
   });
 
   it("reports a committed local rename when its destination stays unreadable", async (t) => {
-    const source = write("source.txt", "source");
-    const target = at("target.txt");
-    const plan = await prepare([{ kind: "rename", oldPath: source, newPath: target }]);
+    const { source, target, plan } = await prepareRename();
     const originalRename = fs.promises.rename.bind(fs.promises);
     let published = false;
     t.mock.method(fs.promises, "rename", async (from, to) => {

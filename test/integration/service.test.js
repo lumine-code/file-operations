@@ -194,9 +194,7 @@ describe("file-operations package service", () => {
     t.mock.method(
       owner,
       "importExecutor",
-      ((value) => () => {
-        return value;
-      })(new Promise((resolve) => (release = resolve))),
+      globalThis.mockResult.value(new Promise((resolve) => (release = resolve))),
     );
     const controller = new AbortController();
     const pending = service.inspect([path.join(directory, "missing")], {
@@ -222,9 +220,7 @@ describe("file-operations package service", () => {
     t.mock.method(
       owner,
       "importExecutor",
-      ((value) => () => {
-        return value;
-      })(new Promise((resolve) => (release = resolve))),
+      globalThis.mockResult.value(new Promise((resolve) => (release = resolve))),
     );
     const pending = oldService.prepare([]);
     main.deactivate();
@@ -247,9 +243,7 @@ describe("file-operations package service", () => {
     const imported = t.mock.method(
       owner,
       "importExecutor",
-      ((value) => () => {
-        return value;
-      })(Promise.reject(new Error("temporary load failure"))),
+      globalThis.mockResult.value(Promise.reject(new Error("temporary load failure"))),
     );
     const service = main.provideFileOperationsExecutor();
     const [prepared, inspected] = await Promise.allSettled([
